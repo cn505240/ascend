@@ -106,6 +106,11 @@ func Stop(reason string) Step {
 	return Step{Resp: response(reason, "", nil)}
 }
 
+// Empty is a response with no content blocks at all, which the API can return after tool results.
+func Empty(stop string) Step {
+	return Step{Resp: llm.Response{Message: []byte(`{"role":"assistant","content":[]}`), StopReason: stop, Model: "scripted"}}
+}
+
 // Then adds a request check to a step.
 func (s Step) Then(check func(t testing.TB, req llm.Request)) Step {
 	s.Check = check

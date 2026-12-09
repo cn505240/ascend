@@ -122,3 +122,21 @@ func IsRetryable(err error) bool {
 	var ae *APIError
 	return errors.As(err, &ae) && ae.Retryable
 }
+
+// Role returns a message's role.
+func Role(m Message) string {
+	var v struct {
+		Role string `json:"role"`
+	}
+	_ = json.Unmarshal(m, &v)
+	return v.Role
+}
+
+// HasContent reports whether a message has at least one content block. The API rejects
+// non-final messages with empty content, so such messages must never be stored.
+func HasContent(m Message) bool {
+	var v struct {
+		Content []json.RawMessage `json:"content"`
+	}
+	return json.Unmarshal(m, &v) == nil && len(v.Content) > 0
+}
