@@ -19,6 +19,8 @@ type Config struct {
 	AgentModel        string
 	AgentEffort       string
 	AgentTurnsPerHour int
+	// AgentRefusalFallback opts into the API's server-side fallback model on safety declines.
+	AgentRefusalFallback bool
 }
 
 const devSecret = "dev-only-secret-change-me"
@@ -34,6 +36,8 @@ func Load() (Config, error) {
 		AgentModel:        getenv("AGENT_MODEL", "claude-opus-5-5"),
 		AgentEffort:       getenv("AGENT_EFFORT", "low"),
 		AgentTurnsPerHour: 30,
+		// On by default; set AGENT_REFUSAL_FALLBACK=false if the API key can't use the beta.
+		AgentRefusalFallback: os.Getenv("AGENT_REFUSAL_FALLBACK") != "false",
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("DATABASE_URL is required")

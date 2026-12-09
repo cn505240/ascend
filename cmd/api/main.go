@@ -13,8 +13,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/cn505240/ascend/internal/agent"
 	"github.com/cn505240/ascend/internal/app"
 	"github.com/cn505240/ascend/internal/httpapi"
+	"github.com/cn505240/ascend/internal/llm"
 	"github.com/cn505240/ascend/internal/platform/auth"
 	"github.com/cn505240/ascend/internal/platform/config"
 	"github.com/cn505240/ascend/internal/store"
@@ -44,11 +46,20 @@ func run() error {
 
 	st := store.New(pool)
 	svc := app.New(st)
+	var assistant *agent.Agent
+	if cfg.AnthropicAPIKey != "" {
+		model := llm.NewClaude(llm.ClaudeConfig{APIKey: cfg.AnthropicAPIKey, Model: cfg.AgentModel,
+			Effort: cfg.AgentEffort, RefusalFallback: cfg.AgentRefusalFallback})
+		assistant = agent.New(svc, st, model, agent.Config{TurnsPerHour: cfg.AgentTurnsPerHour})
+	} else {
+		slog.Warn("ANTHROPIC_API_KEY is not set; /agent endpoints will return 503")
+	}
 	server := httpapi.New(httpapi.Config{
 		Service: svc,
 		Tokens:  auth.NewTokens(cfg.JWTSecret, 12*time.Hour),
 		Ready:   func(ctx context.Context) error { return pool.Ping(ctx) },
 		DevMode: cfg.DevEndpoints,
+		Agent:   assistant,
 	})
 
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: server.Handler(), ReadHeaderTimeout: 5 * time.Second}
