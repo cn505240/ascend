@@ -2,7 +2,7 @@ export DATABASE_URL ?= postgres://app:app@localhost:5433/ascend?sslmode=disable
 export DEV_ENDPOINTS ?= true
 
 .DEFAULT_GOAL := help
-.PHONY: help generate db-up db-down migrate seed reset run demo demo-rest chat test test-unit vet check psql
+.PHONY: help generate db-up db-down migrate seed reset run demo demo-rest chat test test-unit vet lint check psql
 
 ## help: list the make targets
 help:
@@ -58,8 +58,12 @@ test-unit:
 vet:
 	go vet ./...
 
-## check: vet and run all tests
-check: vet test
+## lint: run golangci-lint (fetched and pinned via go run)
+lint:
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.10.1 run ./...
+
+## check: vet, lint and run all tests
+check: vet lint test
 
 ## psql: open a psql shell on the dev database
 psql:

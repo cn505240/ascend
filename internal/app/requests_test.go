@@ -92,7 +92,7 @@ func TestSubmitValidation(t *testing.T) {
 	in := laptop(tpl["purchase-request"], 500_000)
 	delete(in.Fields, "vendor")
 	_, err := e.svc.SubmitRequest(t.Context(), sarah, in)
-	appErr := requireCode(t, err, app.CodeValidation)
+	appErr := appError(t, err, app.CodeValidation)
 	assert.Equal(t, "fields.vendor", appErr.Errors[0].Path)
 
 	in = laptop(tpl["purchase-request"], 500_000)
@@ -114,7 +114,7 @@ func TestSubmitUnroutableWhenRequesterIsOnlyApprover(t *testing.T) {
 
 	// Leo is the only member of Legal, so his own large purchase can't be routed.
 	_, err := e.svc.SubmitRequest(t.Context(), e.as(t, seed.Leo), laptop(tpl["purchase-request"], 1_200_000))
-	appErr := requireCode(t, err, app.CodeUnroutable)
+	appErr := appError(t, err, app.CodeUnroutable)
 	require.Len(t, appErr.Unroutable, 1)
 	assert.Equal(t, "Legal", appErr.Unroutable[0].Step)
 }

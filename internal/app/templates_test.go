@@ -36,7 +36,7 @@ func TestCreateTemplate(t *testing.T) {
 	assert.Equal(t, "template.created", audit[0].Action)
 
 	_, err = e.svc.CreateTemplate(ctx, ada, in)
-	appErr := requireCode(t, err, app.CodeValidation)
+	appErr := appError(t, err, app.CodeValidation)
 	assert.Equal(t, "key", appErr.Errors[0].Path)
 }
 
@@ -53,7 +53,7 @@ func TestCreateTemplateValidation(t *testing.T) {
 	in := seed.TimeOff()
 	in.Definition.Stages[0].Steps[0].Approver.ID = uuid.New()
 	_, err := e.svc.CreateTemplate(t.Context(), e.as(t, seed.Ada), in)
-	appErr := requireCode(t, err, app.CodeValidation)
+	appErr := appError(t, err, app.CodeValidation)
 	assert.Equal(t, "stages[0].steps[0].approver.id", appErr.Errors[0].Path)
 }
 

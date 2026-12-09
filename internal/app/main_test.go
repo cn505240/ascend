@@ -46,7 +46,13 @@ func (e *env) as(t *testing.T, id uuid.UUID) app.Principal {
 	return p
 }
 
-func requireCode(t *testing.T, err error, code string) *app.Error {
+func requireCode(t *testing.T, err error, code string) {
+	t.Helper()
+	_ = appError(t, err, code)
+}
+
+// appError asserts err is an *app.Error with the given code and returns it.
+func appError(t *testing.T, err error, code string) *app.Error {
 	t.Helper()
 	require.Error(t, err)
 	e, ok := app.AsError(err)
