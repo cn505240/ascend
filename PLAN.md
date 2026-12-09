@@ -1,5 +1,8 @@
 # Implementation plan
 
+> **Status:** built. Every phase below is implemented and committed; the implementation notes in
+> SOLUTION.md §12 record where the build departed from this plan.
+
 **How** Ascend gets built. The behaviour this implements is specified in
 [`SOLUTION.md`](SOLUTION.md) (§ references below point there). The brief is in
 [`SPEC.md`](SPEC.md).
@@ -151,7 +154,7 @@ The domain sees the directory through a small read-only interface (`Members(grou
   2. Append the user message in memory.
   3. Loop: send, record the step, execute each `tool_use` in turn through the registry, record
      each step, and append all tool results as one message.
-  4. Stop at `end_turn` or a guard: 8 tool calls, 60s, `max_tokens` or `refusal`.
+  4. Stop at `end_turn` or a guard: 8 tool calls, 90s, `max_tokens` or `refusal`.
   5. Persist the user message and every new message in one transaction.
 - **Registry:** each tool declares its name, its JSON schema, read or write, and the permission
   it needs. Only tools the principal is allowed to use are sent to the model.
@@ -267,7 +270,11 @@ Swagger UI at `/docs` covers the REST side.
 | `make db-up` / `make db-down` | start or stop Postgres |
 | `make migrate` / `make seed` | apply migrations / load demo data |
 | `make run` | start the API |
-| `make demo` | db-up, migrate, seed, run |
+| `make reset` | recreate the database, migrate, seed |
+| `make demo` | reset, then run |
+| `make demo-rest` | REST walkthrough against a running API |
+| `make chat` | terminal chat with the assistant |
+| `make lint` / `make check` | golangci-lint / vet + lint + tests |
 | `make test` | all tests (testcontainers needs Docker) |
 | `make test-unit` | `go test -short` (domain only, no Docker) |
 
@@ -284,5 +291,4 @@ Swagger UI at `/docs` covers the REST side.
 
 ## 10. Open items
 
-- CI (GitHub Actions running lint and test) and a golangci-lint config: decide on Friday whether
-  they're worth 20 minutes.
+- None. CI and the lint config were added (`.github/workflows/ci.yml`, `.golangci.yml`).

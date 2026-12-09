@@ -147,7 +147,7 @@ The same validator serves REST and the agent:
   values.
 - Approvers resolve: the user exists and is active; the group exists. Rule constraints from
   §3.1 hold (`count` ≥ 1, user approvers use `any`).
-- Escalation settings (§4.7), if present, are complete: `escalate_after` > 0 and a target that
+- Escalation settings (§4.7), if present, are complete: `after_minutes` > 0 and a target that
   resolves.
 - Failures return as `422 validation_failed` with `errors: [{path, code, message}]`, where
   `path` looks like `stages[1].steps[0].approver`.
@@ -269,9 +269,9 @@ and required for `reject` and `request_changes` (derived — review).
 
 [brief: "consider ... escalation rules" under Part 1, the data model]
 
-- A step may set `escalate_after` (an interval) and `escalate_to` (a user or group). These are
+- A step may set `escalation: {after_minutes, to}` (`to` is a user or group). These are
   validated with the template and stored.
-- When such a step activates, `due_at = activated_at + escalate_after`. In the inbox, a task
+- When such a step activates, `due_at = activated_at + after_minutes`. In the inbox, a task
   whose step is past `due_at` is flagged **overdue**.
 - **Nothing escalates automatically.** The runtime design is in §10, and the schema already
   includes what it needs.
@@ -361,13 +361,13 @@ template_stages  (id, version_id, position, name, condition jsonb NULL,
 template_steps   (id, stage_id, position, name,
                   approver_type user|group, approver_user_id NULL, approver_group_id NULL,
                   approval_rule any|count|all, approval_count NULL,
-                  escalate_after interval NULL,
+                  escalate_after_minutes NULL,
                   escalate_to_type user|group NULL, escalate_to_user_id NULL, escalate_to_group_id NULL,
                   UNIQUE (stage_id, position), UNIQUE (stage_id, name),
                   CHECK approver columns match approver_type,
                   CHECK approval_count IS NOT NULL iff approval_rule = 'count',
                   CHECK approver_type = 'group' OR approval_rule = 'any',
-                  CHECK escalation columns all null, or escalate_after and a matching target set)
+                  CHECK escalation columns all null, or escalate_after_minutes and a matching target set)
 
 -- Runtime
 requests        (id, template_version_id, requester_id, title, fields jsonb,
@@ -381,7 +381,7 @@ request_stages  (id, request_id, template_stage_id, position, name,
                  skip_reason NULL, activated_at NULL, completed_at NULL,
                  UNIQUE (request_id, position))
 request_steps   (id, request_stage_id, template_step_id, position, name, required_approvals,
-                 state pending|active|approved|rejected|cancelled, due_at NULL)
+                 state pending|active|approved|rejected|changes_requested|cancelled, due_at NULL)
   INDEX (due_at) WHERE state = 'active' AND due_at IS NOT NULL  -- overdue; future escalation
 tasks           (id, request_id, request_step_id, assignee_id,
                  state open|approved|rejected|changes_requested|cancelled,
@@ -413,14 +413,14 @@ agent_pending_actions (id, conversation_id, user_id, tool, args jsonb, preview j
                        status pending|executed|failed|expired|cancelled,
                        result jsonb NULL, expires_at, created_at, resolved_at NULL)
   UNIQUE INDEX (conversation_id) WHERE status = 'pending'    -- one open action per conversation
-agent_steps           (id, conversation_id, turn_id, seq, kind llm_call|tool_call, name,
+agent_steps           (id, conversation_id, user_id, turn_id, seq, kind llm_call|tool_call, name,
                        input jsonb, output jsonb NULL, error NULL, attempt, duration_ms,
                        input_tokens NULL, output_tokens NULL, cache_read_tokens NULL,
                        stop_reason NULL, thinking_summary NULL, trace_id, created_at)
-  INDEX (conversation_id, turn_id, seq), INDEX (created_at)
+  INDEX (conversation_id, turn_id, seq), INDEX (user_id, created_at)   -- trace; rate limit
 ```
 
-Design rationale (expanded in the final write-up):
+Design rationale:
 
 - **Definitions are normalised:** referential integrity for approvers, and queries like "which
   templates use group X".
@@ -438,7 +438,7 @@ Design rationale (expanded in the final write-up):
 
 ## 7. REST API (Part 2)
 
-Documented by an OpenAPI 3.1 document, served at `/openapi.yaml` with interactive docs at
+Documented by an OpenAPI 3.0 document, served at `/openapi.yaml` with interactive docs at
 `/docs` [brief: "API documentation"].
 
 **Conventions**
@@ -509,7 +509,7 @@ with no streaming.
 - **Claude Opus 5.5** (`claude-opus-5-5`) with adaptive thinking. Summarised reasoning is
   recorded per call as the "agent reasoning" visibility the brief asks for.
 - One user message is one **turn**: the agent calls tools as needed and finishes with a reply.
-  Tools run one at a time. A turn is capped at 8 tool calls and 60 seconds; hitting a cap ends
+  Tools run one at a time. A turn is capped at 8 tool calls and 90 seconds; hitting a cap ends
   the turn with an explanatory reply.
 - If the model refuses or hits its output limit, the user gets a clear reply, never a silently
   truncated one.
@@ -668,15 +668,159 @@ Our working assumption is in brackets.
 
 ---
 
-## Sections to complete after the build
+## 12. Implementation notes
 
-The brief also requires these:
+Everything in §§2–9 is implemented, and the build plan is in [`PLAN.md`](PLAN.md). Where the
+build differs from the design above, or settled something the design left open:
 
-- **Setup instructions** (in the README).
-- **AI usage**: how AI tools were used in the build, and where they helped or misled.
-- **Tradeoffs**: consolidated from the decisions above.
-- **Production readiness**: OIDC, secrets management, migrations during rollout, the items in
-  §10, data retention and PII in agent transcripts, horizontal scaling, and model cost
-  monitoring.
-- **Lessons learned.**
-- **Example conversations**: transcripts of the four scenarios.
+- **The app layer uses the sqlc-generated queries directly** rather than repository
+  interfaces. The rules worth isolating live in the pure `domain` package and are unit-tested
+  there. The app layer's job is transactions and authorization, which are better tested against
+  real Postgres (testcontainers) than against mocks.
+- **Agent tool schemas are not `strict`.** Request `fields` and condition trees are free-form
+  JSON objects, which strict tool schemas don't express. Instead, every tool input is validated
+  by the same services as REST. Errors go back to the model as path-addressed problems
+  (`stages[0].steps[0].approver.id: not_found`) that it corrects from; scenario 4's test covers
+  this.
+- **Escalation is stored as `after_minutes`** (an integer) rather than an interval type.
+- **The OpenAPI document is 3.0.3**, which oapi-codegen supports best. Its `x-go-type`
+  annotations make the generated server reuse the app's own view types, so the spec and the
+  responses can't drift apart without failing to compile.
+- **Agent defaults:** `claude-opus-5-5` at effort `low`, chosen for chat latency and
+  configurable with `AGENT_EFFORT`. The turn timeout is 90 seconds rather than 60, because one
+  turn can include several model calls.
+- **Agent action lifecycle events are audited** as `agent_action.proposed`, `.executed`,
+  `.failed`, `.cancelled` and `.expired`, alongside the normal audit events the executed action
+  writes with source `agent`.
+- **The live model was not exercised in the build environment**, which had no API key. The
+  Claude adapter is tested against a local mock of the Messages API, which checks the actual
+  request (cached system prompt, thinking, effort, refusal fallback, verbatim history replay) and
+  response parsing. The agent's behaviour is tested with a scripted model. Running `make chat`
+  with `ANTHROPIC_API_KEY` set uses the real model.
+
+## 13. Example conversations
+
+These follow the four scenarios exactly as the agent tests script them
+(`internal/agent/agent_test.go`). Tool calls are shown as `→ tool(args)`, and replies are the
+scripted model's. Replace them with live transcripts from `make chat` when a key is available.
+
+**1. Submit a request (Sarah, two turns, then confirmation)**
+
+```
+Sarah:      I need approval for a $5,000 laptop purchase.
+            → list_workflows()  → get_workflow(purchase-request)
+Assistant:  I'll use the Purchase Request workflow. Which vendor, and why do you need it?
+Sarah:      Apple. My current laptop died.
+            → submit_request(title "Laptop", amount 500000, category hardware, vendor Apple, …)
+              ⇒ awaiting_confirmation: route Manager approval (Bob, Mia); Finance/Legal and VP skipped
+Assistant:  Ready to submit a $5,000.00 laptop request; Bob or Mia will approve first. Please confirm.
+[Sarah presses Confirm → POST /agent/chat {confirm_action_id}]
+Assistant:  Submitted "Laptop". It's at the "Manager approval" stage, waiting on Bob Martin, Mia Lopez.
+```
+
+**2. Review pending approvals (Vera, as Bob's delegate)**
+
+```
+Vera:       What requests are waiting for my approval?
+            → get_pending_approvals()  ⇒ 1 task, acting_as "delegate" for Bob Martin, Amount: $5,000.00
+Assistant:  One request waits for you, as Bob's delegate: Sarah's $5,000 laptop.
+```
+
+**3. Make a decision, with disambiguation (Bob)**
+
+```
+Bob:        Approve Sarah's laptop purchase request.
+            → search_requests("Sarah laptop", awaiting_me)  ⇒ 2 matches
+Assistant:  Sarah has two laptop requests waiting for you: "Laptop for Sarah" and "Laptop for new hire". Which one?
+Bob:        The new hire one.
+            → approve_request(task)  ⇒ awaiting_confirmation: Approve "Laptop for new hire" from Sarah Chen …
+Assistant:  Approve "Laptop for new hire" from Sarah Chen? Please confirm.
+[Bob presses Confirm]
+Assistant:  Approved "Laptop for new hire". It is now approved.
+```
+
+**4. Create a workflow (Ada, admin)**
+
+```
+Ada:        Create a workflow where purchases over $10,000 require Finance approval followed by VP approval.
+            → create_workflow_template(…)  ⇒ error: stages[0].steps[0].approver.id not_found
+            → find_groups("Finance")
+            → create_workflow_template(… Finance id …)  ⇒ awaiting_confirmation:
+              1. Finance, when Amount > $10,000.00: Finance (any of Finance) → 2. VP, when Amount > $10,000.00: VP (any of VP)
+Assistant:  Here's the workflow: over $10,000 needs Finance, then the VP. Confirm to create it.
+[Ada presses Confirm]
+Assistant:  Created the "Large Purchase" workflow (version 1). New requests can use it now.
+```
+
+The same tests also cover typing "yes" instead of confirming, double confirmation, expiry, a
+request title that tries to instruct the assistant, model retries, and failed turns.
+
+## 14. AI usage
+
+The project was built with Claude Code running Claude Opus 5.5:
+
+- **Design by interview.** Claude read the brief and asked questions in rounds, marking which
+  came from the brief and which filled gaps. A human made every design decision; the transcript
+  of that interview became §§1–11 and `PLAN.md`. A second, independent agent, which saw only the
+  brief and the spec, reviewed the spec for one-day scope. Its cuts became §10.
+- **Build loop.** Claude implemented `PLAN.md` phase by phase in small commits. Each commit ran
+  `go vet`, the full test suite (with `-race` at the end of each phase) and, once configured,
+  `golangci-lint`.
+- **Where it helped:** generating the large but mechanical parts (sqlc queries, the OpenAPI
+  document, handlers, table-driven tests) consistently with the spec, and finding edge cases
+  during design (overlap rule, all-stages-skipped, veto versus quorum).
+- **Where it needed correcting:** test failures were checked against the spec before code was
+  changed, and three times the test was wrong, not the code. A skipped stage correctly stays
+  `skipped` rather than `cancelled`. The demo script wrongly expected a former task holder to get
+  404. A test looked at the wrong history index. Real bugs found the same way: HTML-escaped JSON
+  in tool results, a missing step state in the schema CHECK, and a client bug caught on review.
+
+## 15. Tradeoffs
+
+| Decision | Gained | Gave up |
+|---|---|---|
+| Ordered stages with parallel steps, not a DAG | Easy to validate, preview and explain; covers the brief | Parallel chains of different lengths; true either/or branching |
+| Conditions evaluated once at submission | Deterministic, auditable route shown up front | Can't react to data that changes mid-flight (it can't change; resubmit instead) |
+| Any rejection is a veto | Simple, conservative for finance | Majority-vote semantics |
+| Request changes closes the request; resubmit is a new linked request | No revision machinery; history reads as a chain | One request ID across review rounds |
+| Server-enforced, structured-only confirmation | The model can't execute writes, even if manipulated | Typing "yes" doesn't work; the client must render a confirm control |
+| Seeded directory, single organization | Time for the engine and agent | User/group management, multi-tenancy (designs in §10) |
+| sqlc + spec-first OpenAPI | Type-safe SQL, docs that match the code | Code generation in the toolchain |
+| Escalation as schema and design only | One-day scope | Automatic escalation (about 1.5h of work, §10) |
+
+## 16. Production readiness
+
+What to change before running this for real, roughly in order:
+
+- **Identity:** replace the dev token endpoint and HS256 secret with an OIDC verifier, and sync
+  users and groups from the identity provider (SCIM). Secrets come from a secret manager.
+- **Multi-tenancy:** if the service is shared, add `org_id` with composite foreign keys or
+  row-level security (§10).
+- **Migrations during rollout:** migrations run before the new version serves traffic. Keep them
+  backwards compatible with the previous release: expand first, contract later.
+- **Scaling:** the API is stateless. Correctness under concurrency comes from per-request row
+  locks, which hold across replicas. The escalation ticker design uses `SKIP LOCKED` for the same
+  reason. Put the per-user agent rate limit behind a shared store if it moves off Postgres.
+- **Agent cost and safety:** per-user token budgets and a cost dashboard from `agent_steps`
+  token counts. Alert on refusal and retry rates. Review the effort setting against evals.
+- **Data retention and PII:** conversations and tool results contain request details. Set a
+  retention period for `agent_messages` and `agent_steps`, and redact or encrypt fields marked
+  sensitive. The audit trail is append-only by design; archive it rather than deleting.
+- **Observability:** export OpenTelemetry traces (HTTP → agent turn → model call → tool → DB)
+  using the existing trace IDs, and add RED metrics per endpoint.
+- **Notifications:** an outbox written in the same transaction as the audit events, feeding
+  email or Slack.
+- **Audit hardening:** separate database roles (app can only insert and select audit rows) and
+  a per-request hash chain.
+
+## 17. Lessons learned
+
+- **Constraints in the database paid for themselves.** The one-decision-per-person-per-stage
+  unique constraint backs up the application check and gives the race test a hard guarantee.
+- **Deciding "who acts" in one place kept the agent safe by construction.** Because tools call
+  the same services as REST, as the caller, the agent needed no authorization logic of its own,
+  and prompt injection can at most propose an action the user sees.
+- **Treat a failing test as a question, not an instruction.** Several failures were wrong
+  expectations, and the spec settled which side was right.
+- **Scope cuts made with a design attached** (§10) leave a clear upgrade path and are easier to
+  defend than silent omissions.
