@@ -690,3 +690,19 @@ func (s *Service) RequestAudit(ctx context.Context, p Principal, id uuid.UUID, p
 	}
 	return out, next, nil
 }
+
+// PrepareWithdraw checks the caller could withdraw the request now, without doing it.
+func (s *Service) PrepareWithdraw(ctx context.Context, p Principal, id uuid.UUID) (RequestView, error) {
+	q := s.store.Q()
+	r, err := s.visibleRequest(ctx, q, p, id)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if r.RequesterID != p.UserID {
+		return RequestView{}, forbidden("only the requester can withdraw a request")
+	}
+	if err := domain.CanWithdraw(domain.RequestState(r.State)); err != nil {
+		return RequestView{}, fromDomain(err)
+	}
+	return s.requestView(ctx, q, r)
+}

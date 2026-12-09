@@ -87,3 +87,12 @@ func toJSON(v any) json.RawMessage {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// RecordAgentEvent audits an agent action's lifecycle (created, executed, cancelled, expired),
+// which happens outside any use case.
+func (s *Service) RecordAgentEvent(ctx context.Context, p Principal, action string, actionID uuid.UUID, after any) error {
+	return s.store.InTx(ctx, func(q *db.Queries) error {
+		return s.record(ctx, q, auditEvent{Actor: &p.UserID, Action: action, EntityType: "agent_action",
+			EntityID: actionID, After: after})
+	})
+}
