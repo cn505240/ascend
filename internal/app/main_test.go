@@ -11,6 +11,7 @@ import (
 	"github.com/cn505240/ascend/internal/app"
 	"github.com/cn505240/ascend/internal/seed"
 	"github.com/cn505240/ascend/internal/store"
+	"github.com/cn505240/ascend/internal/store/db"
 	"github.com/cn505240/ascend/internal/testutil/pgtest"
 )
 
@@ -51,4 +52,8 @@ func requireCode(t *testing.T, err error, code string) *app.Error {
 	require.Truef(t, ok, "want *app.Error with code %s, got %v", code, err)
 	require.Equal(t, code, e.Code, e.Detail)
 	return e
+}
+
+func dbAuditByEntity(entityType string, id uuid.UUID) db.ListAuditByEntityParams {
+	return db.ListAuditByEntityParams{EntityType: entityType, EntityID: id}
 }
