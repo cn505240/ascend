@@ -689,6 +689,11 @@ build differs from the design above, or settled something the design left open:
 - **Agent defaults:** `claude-opus-5-5` at effort `low`, chosen for chat latency and
   configurable with `AGENT_EFFORT`. The turn timeout is 90 seconds rather than 60, because one
   turn can include several model calls.
+- **Confirmation is atomic.** Transactions travel in the request context, and nested
+  transactions become savepoints, so the confirmed use case joins the confirm's transaction. The
+  business write, the action's status, the history entries and the audit events commit
+  together on one connection. A retried or concurrent confirm waits on the action's row lock and
+  returns the stored result.
 - **Agent action lifecycle events are audited** as `agent_action.proposed`, `.executed`,
   `.failed`, `.cancelled` and `.expired`, alongside the normal audit events the executed action
   writes with source `agent`.
@@ -769,6 +774,15 @@ The project was built with Claude Code running Claude Opus 5.5:
 - **Where it helped:** generating the large but mechanical parts (sqlc queries, the OpenAPI
   document, handlers, table-driven tests) consistently with the spec, and finding edge cases
   during design (overlap rule, all-stages-skipped, veto versus quorum).
+- **Independent review.** When the build was finished, a separate review agent read the code
+  for correctness and security bugs. It found no issues in the engine or its authorization. It
+  did find agent consistency issues, all fixed with regression tests:
+  - the confirmed write committing separately from the action's status, so a retry could repeat it;
+  - empty model replies being stored;
+  - unlocked history sequence numbers;
+  - unaudited cancellations;
+  - another user's text in a user-role note;
+  - loose possessive matching in search.
 - **Where it needed correcting:** test failures were checked against the spec before code was
   changed, and three times the test was wrong, not the code. A skipped stage correctly stays
   `skipped` rather than `cancelled`. The demo script wrongly expected a former task holder to get
