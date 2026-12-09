@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generated code is up to date
+        run: |
+          make generate
+          git diff --exit-code
+      - name: Vet
+        run: make vet
+      - name: Lint
+        run: make lint
+      - name: Test (Postgres via testcontainers)
+        run: go test -race -count=1 ./...
