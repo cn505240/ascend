@@ -125,7 +125,8 @@ CREATE TABLE request_steps (
     position           integer NOT NULL,
     name               text NOT NULL,
     required_approvals integer NOT NULL CHECK (required_approvals >= 1),
-    state              text NOT NULL CHECK (state IN ('pending', 'active', 'approved', 'rejected', 'cancelled')),
+    state              text NOT NULL
+        CHECK (state IN ('pending', 'active', 'approved', 'rejected', 'changes_requested', 'cancelled')),
     due_at             timestamptz,
     UNIQUE (request_stage_id, position)
 );
