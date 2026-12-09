@@ -7,4 +7,5 @@ open questions for the Q&A are in `QUESTIONS.md`.
 - Run `make test` before calling work done; build contexts in tests with `t.Context()`.
 - The agent must act only through service-layer tools, never the database directly, and must
   confirm before any write.
-- Keep `SOLUTION.md` current as decisions are made: it's a graded deliverable.
+- `SOLUTION.md` is the spec (what); `PLAN.md` is the implementation plan (how). Keep both
+  current as decisions change: `SOLUTION.md` is a graded deliverable.

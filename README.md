@@ -1,7 +1,8 @@
 # Ascend: Approval Workflow Engine
 
 A generic approval workflow engine with an agentic AI assistant. See [`SPEC.md`](SPEC.md) for the
-brief and [`SOLUTION.md`](SOLUTION.md) for design decisions.
+brief, [`SOLUTION.md`](SOLUTION.md) for the specification and design decisions, and
+[`PLAN.md`](PLAN.md) for the implementation plan.
 
 ## Prerequisites
 

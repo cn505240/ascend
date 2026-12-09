@@ -2,7 +2,13 @@
 
 Draft list. Prune and prioritize before Saturday morning.
 
+Our working answers to most of these are in `SOLUTION.md`; section 13 there lists the ones that
+most affect scope.
+
 ## Scope & priorities
+
+- Part 1 says "consider dynamic routing, parallel approvals, group approvals, and escalation
+  rules". Does "consider" mean the schema supports them, or that they work end to end?
 
 - Given one day, which parts matter most: depth on the engine (Part 1/2) or on the agent (Part 3)?
 - Is a UI expected at all, or is the API + agent endpoint (curl / a CLI chat) enough for the demo?
