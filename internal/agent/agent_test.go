@@ -151,7 +151,9 @@ func TestScenarioSubmitRequestAcrossTurns(t *testing.T) {
 
 	// A third turn sees the confirmation in its history.
 	e.script.Add(llmtest.Reply("It's waiting on your manager.").Then(func(t testing.TB, req llm.Request) {
-		assert.Contains(t, string(req.Messages[len(req.Messages)-3]), "The user confirmed the pending action")
+		note := string(req.Messages[len(req.Messages)-3])
+		assert.Contains(t, note, "The user confirmed pending action")
+		assert.NotContains(t, note, "Laptop", "user-written text never goes into a user-role note")
 	}))
 	e.say(seed.Sarah, &out.ConversationID, "Where is it now?")
 }

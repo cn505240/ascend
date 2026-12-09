@@ -44,3 +44,6 @@ SELECT * FROM agent_steps WHERE conversation_id = $1 ORDER BY created_at, seq;
 
 -- name: CountTurnsSince :one
 SELECT count(DISTINCT turn_id)::int FROM agent_steps WHERE user_id = $1 AND created_at >= $2;
+
+-- name: LockConversation :one
+SELECT * FROM agent_conversations WHERE id = $1 FOR UPDATE;

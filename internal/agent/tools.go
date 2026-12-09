@@ -133,7 +133,9 @@ var allTools = []tool{
 			matches := func(fields ...string) bool {
 				hay := strings.ToLower(strings.Join(fields, " "))
 				for _, w := range words {
-					if !strings.Contains(hay, strings.Trim(w, "'s")) && !strings.Contains(hay, w) {
+					// "sarah's" matches Sarah: drop a possessive, not arbitrary s and ' characters.
+					w = strings.TrimSuffix(strings.TrimSuffix(w, "'s"), "’s")
+					if !strings.Contains(hay, w) {
 						return false
 					}
 				}

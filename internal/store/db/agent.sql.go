@@ -297,6 +297,22 @@ func (q *Queries) ListMessages(ctx context.Context, conversationID uuid.UUID) ([
 	return items, nil
 }
 
+const lockConversation = `-- name: LockConversation :one
+SELECT id, user_id, created_at, updated_at FROM agent_conversations WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockConversation(ctx context.Context, id uuid.UUID) (AgentConversation, error) {
+	row := q.db.QueryRow(ctx, lockConversation, id)
+	var i AgentConversation
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const lockPendingAction = `-- name: LockPendingAction :one
 SELECT id, conversation_id, user_id, tool, args, preview, status, result, expires_at, created_at, resolved_at FROM agent_pending_actions WHERE id = $1 FOR UPDATE
 `

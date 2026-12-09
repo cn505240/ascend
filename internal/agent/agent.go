@@ -168,15 +168,8 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 			history = append(history, llm.Message(r.Content))
 		}
 		// A new message moves the conversation on: any unconfirmed action is cancelled.
-		cancelled, err := q.CancelOpenPendingActions(ctx, db.CancelOpenPendingActionsParams{ConversationID: *convID, ResolvedAt: &now})
-		if err != nil {
+		if err := a.cancelOpenActions(ctx, p, *convID, "superseded by a new message"); err != nil {
 			return ChatOutput{}, err
-		}
-		for _, id := range cancelled {
-			if err := a.svc.RecordAgentEvent(app.WithAgentSource(ctx, *convID), p, "agent_action.cancelled", id,
-				map[string]any{"reason": "superseded by a new message"}); err != nil {
-				return ChatOutput{}, err
-			}
 		}
 	}
 
@@ -186,9 +179,14 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 	defer cancel()
 
 	reply, err := a.loop(tctx, ts, history, text)
+	if err == nil {
+		err = a.persist(ctx, ts)
+	}
 	if err != nil {
-		// A failed turn leaves no messages behind; drop any action it staged.
-		_, _ = q.CancelOpenPendingActions(context.WithoutCancel(ctx), db.CancelOpenPendingActionsParams{ConversationID: *convID, ResolvedAt: &now})
+		// A failed turn leaves no messages behind, so any action it staged must go too.
+		if cerr := a.cancelOpenActions(context.WithoutCancel(ctx), p, *convID, "the turn that proposed it failed"); cerr != nil {
+			slog.ErrorContext(ctx, "cancelling actions of a failed turn", "err", cerr)
+		}
 		var ae *llm.APIError
 		if errors.As(err, &ae) || errors.Is(err, context.DeadlineExceeded) {
 			slog.WarnContext(ctx, "agent turn failed", "err", err, "conversation_id", *convID)
@@ -197,27 +195,23 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 		}
 		return ChatOutput{}, err
 	}
-
-	if err := a.persist(ctx, ts); err != nil {
-		return ChatOutput{}, err
-	}
 	return ChatOutput{ConversationID: *convID, Reply: reply, PendingAction: ts.pending, ToolCalls: ts.toolCalls}, nil
 }
 
 func (a *Agent) persist(ctx context.Context, ts *turnState) error {
 	return a.st.InTx(ctx, func(q *db.Queries) error {
+		// Serialise writers to this conversation's history.
+		if _, err := q.LockConversation(ctx, ts.conv); err != nil {
+			return err
+		}
 		seq, err := q.NextMessageSeq(ctx, ts.conv)
 		if err != nil {
 			return err
 		}
 		now := a.svc.Now()
 		for i, m := range ts.messages {
-			var role struct {
-				Role string `json:"role"`
-			}
-			_ = json.Unmarshal(m, &role)
 			if err := q.InsertMessage(ctx, db.InsertMessageParams{ID: uuid.Must(uuid.NewV7()), ConversationID: ts.conv,
-				Seq: seq + int32(i), Role: role.Role, Content: json.RawMessage(m), CreatedAt: now}); err != nil {
+				Seq: seq + int32(i), Role: llm.Role(m), Content: json.RawMessage(m), CreatedAt: now}); err != nil {
 				return err
 			}
 		}
@@ -246,7 +240,9 @@ func (a *Agent) loop(ctx context.Context, ts *turnState, history []llm.Message, 
 		if err != nil {
 			return "", err
 		}
-		add(resp.Message)
+		if llm.HasContent(resp.Message) {
+			add(resp.Message)
+		}
 		switch resp.StopReason {
 		case llm.StopToolUse:
 		case llm.StopRefusal:
@@ -282,10 +278,31 @@ func (a *Agent) loop(ctx context.Context, ts *turnState, history []llm.Message, 
 	}
 }
 
-// finishWith ends a turn with a fixed reply that is also recorded in history.
+// finishWith ends a turn with a fixed reply. It is recorded in history unless the model's own
+// assistant message already ends the turn, so roles keep alternating.
 func (a *Agent) finishWith(ts *turnState, reply string) string {
-	ts.messages = append(ts.messages, llm.AssistantText(reply))
+	if n := len(ts.messages); n == 0 || llm.Role(ts.messages[n-1]) != "assistant" {
+		ts.messages = append(ts.messages, llm.AssistantText(reply))
+	}
 	return reply
+}
+
+// cancelOpenActions cancels the conversation's unconfirmed action, if any, and audits it.
+func (a *Agent) cancelOpenActions(ctx context.Context, p app.Principal, convID uuid.UUID, reason string) error {
+	ctx = app.WithAgentSource(ctx, convID)
+	return a.st.WithTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		now := a.svc.Now()
+		cancelled, err := q.CancelOpenPendingActions(ctx, db.CancelOpenPendingActionsParams{ConversationID: convID, ResolvedAt: &now})
+		if err != nil {
+			return err
+		}
+		for _, id := range cancelled {
+			if err := a.svc.RecordAgentEvent(ctx, p, "agent_action.cancelled", id, map[string]any{"reason": reason}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // send calls the model with retries, recording every attempt in the step log.
@@ -372,14 +389,17 @@ func (a *Agent) runTool(ctx context.Context, ts *turnState, tools map[string]too
 	now := a.svc.Now()
 	action := PendingActionView{ID: uuid.Must(uuid.NewV7()), Tool: use.Name, Summary: summary, Preview: toJSON(preview),
 		ExpiresAt: now.Add(a.cfg.ActionTTL)}
-	if err := a.st.Q(ctx).InsertPendingAction(ctx, db.InsertPendingActionParams{ID: action.ID, ConversationID: ts.conv,
-		UserID: ts.user.UserID, Tool: use.Name, Args: use.Input, ExpiresAt: action.ExpiresAt,
-		Preview:   toJSON(map[string]any{"summary": summary, "detail": preview}),
-		CreatedAt: now}); err != nil {
-		return finish("error", toolError(err), true)
-	}
-	if err := a.svc.RecordAgentEvent(ctx, ts.user, "agent_action.proposed", action.ID,
-		map[string]any{"tool": use.Name, "summary": summary, "args": use.Input}); err != nil {
+	err = a.st.WithTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		if err := q.InsertPendingAction(ctx, db.InsertPendingActionParams{ID: action.ID, ConversationID: ts.conv,
+			UserID: ts.user.UserID, Tool: use.Name, Args: use.Input, ExpiresAt: action.ExpiresAt,
+			Preview:   toJSON(map[string]any{"summary": summary, "detail": preview}),
+			CreatedAt: now}); err != nil {
+			return err
+		}
+		return a.svc.RecordAgentEvent(ctx, ts.user, "agent_action.proposed", action.ID,
+			map[string]any{"tool": use.Name, "summary": summary, "args": use.Input})
+	})
+	if err != nil {
 		return finish("error", toolError(err), true)
 	}
 	ts.pending = &action
@@ -423,7 +443,9 @@ func (a *Agent) recordStep(ctx context.Context, ts *turnState, step db.InsertAge
 	}
 }
 
-// confirm executes a pending action. Confirming twice returns the first result.
+// confirm executes a pending action. The business write, the action's new status, the history
+// entries and the audit events commit in one transaction, so a retried or concurrent confirm
+// can never run the write twice: it waits on the row lock and returns the stored result.
 func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID uuid.UUID) (ChatOutput, error) {
 	if _, err := a.conversation(ctx, p, convID); err != nil {
 		return ChatOutput{}, err
@@ -431,7 +453,11 @@ func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID u
 	ctx = app.WithAgentSource(ctx, convID)
 	out := ChatOutput{ConversationID: convID, ToolCalls: []ToolCallSummary{}}
 	var expired bool
-	err := a.st.InTx(ctx, func(q *db.Queries) error {
+	err := a.st.WithTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		// Same lock order as persist: the conversation, then the action.
+		if _, err := q.LockConversation(ctx, convID); err != nil {
+			return err
+		}
 		pa, err := q.LockPendingAction(ctx, actionID)
 		if err != nil || pa.ConversationID != convID || pa.UserID != p.UserID {
 			if err == nil || store.IsNotFound(err) {
@@ -452,7 +478,10 @@ func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID u
 			return errorf("action_not_pending", http.StatusConflict, "this action was %s and can no longer be confirmed", pa.Status)
 		case now.After(pa.ExpiresAt):
 			expired = true
-			return q.ResolvePendingAction(ctx, db.ResolvePendingActionParams{ID: pa.ID, Status: "expired", ResolvedAt: &now})
+			if err := q.ResolvePendingAction(ctx, db.ResolvePendingActionParams{ID: pa.ID, Status: "expired", ResolvedAt: &now}); err != nil {
+				return err
+			}
+			return a.svc.RecordAgentEvent(ctx, p, "agent_action.expired", pa.ID, nil)
 		}
 
 		var t tool
@@ -464,6 +493,8 @@ func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID u
 		if t.execute == nil {
 			return fmt.Errorf("pending action %s names unknown tool %q", pa.ID, pa.Tool)
 		}
+		// The use case joins this transaction (as a savepoint, so a refusal like task_not_open
+		// leaves the rest of the transaction usable).
 		status, call := "executed", "ok"
 		reply, result, err := t.execute(ctx, a.svc, p, pa.Args)
 		if err != nil {
@@ -483,14 +514,12 @@ func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID u
 		if err != nil {
 			return err
 		}
-		note := llm.UserText(fmt.Sprintf("[The user confirmed the pending action: %s. Outcome: %s]", pa.Tool, reply))
+		// The note is fixed text: the reply quotes other users' content (e.g. request titles) and
+		// belongs in the assistant message, never in a user-role message.
+		note := llm.UserText(fmt.Sprintf("[The user confirmed pending action %s (%s); it %s. The outcome follows.]", pa.ID, pa.Tool, status))
 		for i, m := range []llm.Message{note, llm.AssistantText(reply)} {
-			role := "user"
-			if i == 1 {
-				role = "assistant"
-			}
 			if err := q.InsertMessage(ctx, db.InsertMessageParams{ID: uuid.Must(uuid.NewV7()), ConversationID: convID,
-				Seq: seq + int32(i), Role: role, Content: json.RawMessage(m), CreatedAt: now}); err != nil {
+				Seq: seq + int32(i), Role: llm.Role(m), Content: json.RawMessage(m), CreatedAt: now}); err != nil {
 				return err
 			}
 		}
@@ -502,7 +531,6 @@ func (a *Agent) confirm(ctx context.Context, p app.Principal, convID, actionID u
 		return ChatOutput{}, err
 	}
 	if expired {
-		_ = a.svc.RecordAgentEvent(ctx, p, "agent_action.expired", actionID, nil)
 		return ChatOutput{}, errorf("action_expired", http.StatusConflict, "this action expired; ask again to get a fresh one")
 	}
 	return out, nil
