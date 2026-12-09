@@ -1,0 +1,50 @@
+# Requests for an IDE REST client (VS Code REST Client / JetBrains HTTP client).
+# Start the server with `make demo`, run "token" for a user, and paste the token below.
+@base = http://localhost:8080
+@token = paste-a-token-here
+
+### token: mint a token for a seeded user (Sarah; see `make seed` output for others)
+POST {{base}}/dev/token
+Content-Type: application/json
+
+{"user_id": "01900000-0000-7000-8000-000000000001"}
+
+### Workflows
+GET {{base}}/workflow-templates
+Authorization: Bearer {{token}}
+
+### Submit a request (set template_id from the list above)
+POST {{base}}/requests
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"template_id": "PASTE", "title": "Laptop", "fields": {"amount": 500000, "category": "hardware", "vendor": "Apple", "justification": "Mine died"}}
+
+### My inbox
+GET {{base}}/tasks
+Authorization: Bearer {{token}}
+
+### Decide on a task
+POST {{base}}/tasks/PASTE/decision
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"outcome": "approve", "comment": "Looks good"}
+
+### Talk to the assistant
+POST {{base}}/agent/chat
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"message": "I need approval for a $5,000 laptop purchase."}
+
+### Confirm the action it proposed
+POST {{base}}/agent/chat
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"conversation_id": "PASTE", "confirm_action_id": "PASTE"}
+
+### What the assistant did
+GET {{base}}/agent/conversations/PASTE/trace
+Authorization: Bearer {{token}}

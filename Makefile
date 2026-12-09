@@ -2,7 +2,7 @@ export DATABASE_URL ?= postgres://app:app@localhost:5433/ascend?sslmode=disable
 export DEV_ENDPOINTS ?= true
 
 .DEFAULT_GOAL := help
-.PHONY: help generate db-up db-down migrate seed run demo test test-unit vet check psql
+.PHONY: help generate db-up db-down migrate seed reset run demo demo-rest chat test test-unit vet check psql
 
 ## help: list the make targets
 help:
@@ -28,12 +28,23 @@ migrate:
 seed:
 	go run ./cmd/seed
 
+## reset: recreate the database, migrate and seed
+reset: db-down db-up migrate seed
+
 ## run: start the API on :8080
 run:
 	go run ./cmd/api
 
-## demo: start Postgres, migrate, seed and run the API
-demo: db-up migrate seed run
+## demo: fresh database, seeded, and the API running on :8080
+demo: reset run
+
+## demo-rest: walk the demo scenario over REST against a running, freshly seeded API (needs jq)
+demo-rest:
+	./scripts/demo.sh
+
+## chat: chat with the assistant in the terminal (AS=sarah|bob|ada|...; needs ANTHROPIC_API_KEY on the API)
+chat:
+	go run ./cmd/chat -as $(or $(AS),sarah)
 
 ## test: run all tests (Postgres tests need Docker)
 test:
