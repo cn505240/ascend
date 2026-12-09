@@ -36,7 +36,7 @@ func (a *Agent) Conversation(ctx context.Context, p app.Principal, id uuid.UUID)
 	if err != nil {
 		return ConversationView{}, err
 	}
-	q := a.st.Q()
+	q := a.st.Q(ctx)
 	rows, err := q.ListMessages(ctx, id)
 	if err != nil {
 		return ConversationView{}, err
@@ -121,7 +121,7 @@ func (a *Agent) Trace(ctx context.Context, p app.Principal, id uuid.UUID) ([]Tra
 	if _, err := a.conversation(ctx, p, id); err != nil {
 		return nil, err
 	}
-	steps, err := a.st.Q().ListAgentSteps(ctx, id)
+	steps, err := a.st.Q(ctx).ListAgentSteps(ctx, id)
 	if err != nil {
 		return nil, err
 	}

@@ -41,7 +41,7 @@ func newAPIWithModel(t *testing.T, model llm.Model) *api {
 	t.Helper()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	st := store.New(pgtest.New(t))
-	require.NoError(t, seed.Directory(t.Context(), st.Q()))
+	require.NoError(t, seed.Directory(t.Context(), st.Q(t.Context())))
 	svc := app.New(st)
 	require.NoError(t, seed.Templates(t.Context(), svc))
 	cfg := httpapi.Config{Service: svc, Tokens: auth.NewTokens("test-secret", time.Hour),

@@ -41,7 +41,7 @@ type env struct {
 func newEnv(t *testing.T, cfg agent.Config) *env {
 	t.Helper()
 	st := store.New(pgtest.New(t))
-	require.NoError(t, seed.Directory(t.Context(), st.Q()))
+	require.NoError(t, seed.Directory(t.Context(), st.Q(t.Context())))
 	c := &clock{t: time.Date(2027, 1, 4, 9, 0, 0, 0, time.UTC)}
 	svc := app.New(st, app.WithClock(c.now))
 	require.NoError(t, seed.Templates(t.Context(), svc))

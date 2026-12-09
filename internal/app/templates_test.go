@@ -30,7 +30,7 @@ func TestCreateTemplate(t *testing.T) {
 		"3. VP approval, when Amount > $50,000.00: VP (any of VP)",
 	}, view.CurrentVersionDetail.Route)
 
-	audit, err := e.store.Q().ListAuditByEntity(ctx, dbAuditByEntity("workflow_template", view.ID))
+	audit, err := e.store.Q(ctx).ListAuditByEntity(ctx, dbAuditByEntity("workflow_template", view.ID))
 	require.NoError(t, err)
 	require.Len(t, audit, 1)
 	assert.Equal(t, "template.created", audit[0].Action)

@@ -77,7 +77,7 @@ func (s *Service) PreviewTemplate(ctx context.Context, p Principal, in TemplateI
 	if err := require(p, PermTemplatesWrite); err != nil {
 		return TemplatePreview{}, err
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	d, err := loadDirectory(ctx, q)
 	if err != nil {
 		return TemplatePreview{}, err
@@ -243,7 +243,7 @@ func (s *Service) ListTemplates(ctx context.Context, p Principal, includeInactiv
 	if !includeInactive {
 		params.Active = ptr(true)
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	rows, err := q.ListTemplates(ctx, params)
 	if err != nil {
 		return nil, "", err
@@ -270,7 +270,7 @@ func (s *Service) GetTemplate(ctx context.Context, p Principal, id uuid.UUID) (T
 	if err := require(p, PermTemplatesRead); err != nil {
 		return TemplateView{}, err
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	t, err := q.GetTemplate(ctx, id)
 	if err != nil {
 		if store.IsNotFound(err) {
@@ -304,7 +304,7 @@ func (s *Service) GetVersion(ctx context.Context, p Principal, templateID uuid.U
 	if err := require(p, PermTemplatesRead); err != nil {
 		return VersionView{}, err
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	v, err := q.GetVersionByNumber(ctx, db.GetVersionByNumberParams{TemplateID: templateID, Version: int32(version)})
 	if err != nil {
 		if store.IsNotFound(err) {

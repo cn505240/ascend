@@ -54,7 +54,7 @@ func require(p Principal, perm Permission) error {
 
 // Authenticate loads the active user behind a token subject, so role changes apply at once.
 func (s *Service) Authenticate(ctx context.Context, userID uuid.UUID) (Principal, error) {
-	u, err := s.store.Q().GetUser(ctx, userID)
+	u, err := s.store.Q(ctx).GetUser(ctx, userID)
 	if err != nil || !u.Active {
 		return Principal{}, &Error{Code: CodeUnauthenticated, Status: 401, Detail: "unknown or inactive user"}
 	}

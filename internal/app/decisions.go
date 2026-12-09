@@ -59,7 +59,7 @@ func (s *Service) Inbox(ctx context.Context, p Principal, page Page) ([]TaskView
 	if err != nil {
 		return nil, "", err
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	now := s.Now()
 	rows, err := q.ListActionableTasks(ctx, db.ListActionableTasksParams{UserID: p.UserID, Now: now, CursorTime: ct, CursorID: cid, Lim: limit})
 	if err != nil {
@@ -205,7 +205,7 @@ func validateDecideInput(in DecideInput) error {
 
 // GetTask returns a task the caller can see.
 func (s *Service) GetTask(ctx context.Context, p Principal, id uuid.UUID) (TaskView, error) {
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	tc, err := s.loadTaskContext(ctx, q, id, false)
 	if err != nil {
 		return TaskView{}, err
@@ -249,7 +249,7 @@ func (s *Service) PrepareDecision(ctx context.Context, p Principal, taskID uuid.
 	if err := validateDecideInput(in); err != nil {
 		return DecisionPreview{}, err
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	tc, err := s.loadTaskContext(ctx, q, taskID, false)
 	if err != nil {
 		return DecisionPreview{}, err

@@ -36,7 +36,7 @@ func run() error {
 	defer pool.Close()
 	st := store.New(pool)
 
-	users, err := st.Q().ListAllUsers(ctx)
+	users, err := st.Q(ctx).ListAllUsers(ctx)
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func run() error {
 		fmt.Println("already seeded; run `make db-down db-up migrate seed` for a fresh database")
 		return nil
 	}
-	if err := seed.Directory(ctx, st.Q()); err != nil {
+	if err := seed.Directory(ctx, st.Q(ctx)); err != nil {
 		return err
 	}
 	if err := seed.Templates(ctx, app.New(st)); err != nil {

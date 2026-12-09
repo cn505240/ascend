@@ -116,7 +116,7 @@ func (a *Agent) Chat(ctx context.Context, p app.Principal, in ChatInput) (ChatOu
 }
 
 func (a *Agent) conversation(ctx context.Context, p app.Principal, id uuid.UUID) (db.AgentConversation, error) {
-	c, err := a.st.Q().GetConversation(ctx, id)
+	c, err := a.st.Q(ctx).GetConversation(ctx, id)
 	if err != nil || c.UserID != p.UserID {
 		if err == nil || store.IsNotFound(err) {
 			return db.AgentConversation{}, errorf(app.CodeNotFound, http.StatusNotFound, "conversation not found")
@@ -138,7 +138,7 @@ type turnState struct {
 }
 
 func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, text string) (ChatOutput, error) {
-	q := a.st.Q()
+	q := a.st.Q(ctx)
 	now := a.svc.Now()
 	turns, err := q.CountTurnsSince(ctx, db.CountTurnsSinceParams{UserID: p.UserID, CreatedAt: now.Add(-time.Hour)})
 	if err != nil {
@@ -372,7 +372,7 @@ func (a *Agent) runTool(ctx context.Context, ts *turnState, tools map[string]too
 	now := a.svc.Now()
 	action := PendingActionView{ID: uuid.Must(uuid.NewV7()), Tool: use.Name, Summary: summary, Preview: toJSON(preview),
 		ExpiresAt: now.Add(a.cfg.ActionTTL)}
-	if err := a.st.Q().InsertPendingAction(ctx, db.InsertPendingActionParams{ID: action.ID, ConversationID: ts.conv,
+	if err := a.st.Q(ctx).InsertPendingAction(ctx, db.InsertPendingActionParams{ID: action.ID, ConversationID: ts.conv,
 		UserID: ts.user.UserID, Tool: use.Name, Args: use.Input, ExpiresAt: action.ExpiresAt,
 		Preview:   toJSON(map[string]any{"summary": summary, "detail": preview}),
 		CreatedAt: now}); err != nil {
@@ -418,7 +418,7 @@ func (a *Agent) recordStep(ctx context.Context, ts *turnState, step db.InsertAge
 	step.CreatedAt = a.svc.Now()
 	ts.seq++
 	// The step log must survive a cancelled turn.
-	if err := a.st.Q().InsertAgentStep(context.WithoutCancel(ctx), step); err != nil {
+	if err := a.st.Q(ctx).InsertAgentStep(context.WithoutCancel(ctx), step); err != nil {
 		slog.ErrorContext(ctx, "recording agent step", "err", err)
 	}
 }

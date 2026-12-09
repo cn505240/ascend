@@ -112,7 +112,7 @@ func (d *directory) userView(u db.User) UserView {
 
 // Me returns the caller's directory entry.
 func (s *Service) Me(ctx context.Context, p Principal) (UserView, error) {
-	d, err := loadDirectory(ctx, s.store.Q())
+	d, err := loadDirectory(ctx, s.store.Q(ctx))
 	if err != nil {
 		return UserView{}, err
 	}
@@ -128,7 +128,7 @@ func (s *Service) FindUsers(ctx context.Context, p Principal, q string) ([]UserV
 	if err := require(p, PermDirectoryRead); err != nil {
 		return nil, err
 	}
-	d, err := loadDirectory(ctx, s.store.Q())
+	d, err := loadDirectory(ctx, s.store.Q(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -151,11 +151,11 @@ func (s *Service) FindGroups(ctx context.Context, p Principal, q string) ([]Grou
 	if err := require(p, PermDirectoryRead); err != nil {
 		return nil, err
 	}
-	rows, err := s.store.Q().ListAllGroups(ctx)
+	rows, err := s.store.Q(ctx).ListAllGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
-	d, err := loadDirectory(ctx, s.store.Q())
+	d, err := loadDirectory(ctx, s.store.Q(ctx))
 	if err != nil {
 		return nil, err
 	}

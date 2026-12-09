@@ -41,7 +41,7 @@ func (s *Service) PrepareDelegation(ctx context.Context, p Principal, in Delegat
 	if err := require(p, PermDelegationsManageOwn); err != nil {
 		return DelegationView{}, err
 	}
-	d, err := loadDirectory(ctx, s.store.Q())
+	d, err := loadDirectory(ctx, s.store.Q(ctx))
 	if err != nil {
 		return DelegationView{}, err
 	}
@@ -121,7 +121,7 @@ func (s *Service) ListDelegations(ctx context.Context, p Principal, role string,
 	default:
 		return nil, "", invalid("role", "invalid", "role must be delegator or delegate")
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	rows, err := q.ListDelegations(ctx, params)
 	if err != nil {
 		return nil, "", err

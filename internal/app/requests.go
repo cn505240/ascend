@@ -202,7 +202,7 @@ func (s *Service) prepareSubmit(ctx context.Context, q *db.Queries, p Principal,
 
 // PreviewRequest validates a submission and returns its planned route, without writing.
 func (s *Service) PreviewRequest(ctx context.Context, p Principal, in SubmitInput) (RoutePreview, error) {
-	pr, err := s.prepareSubmit(ctx, s.store.Q(), p, in)
+	pr, err := s.prepareSubmit(ctx, s.store.Q(ctx), p, in)
 	if err != nil {
 		return RoutePreview{}, err
 	}
@@ -407,7 +407,7 @@ func (s *Service) visibleRequest(ctx context.Context, q *db.Queries, p Principal
 
 // GetRequest returns a request's full route, tasks and decisions.
 func (s *Service) GetRequest(ctx context.Context, p Principal, id uuid.UUID) (RequestView, error) {
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	r, err := s.visibleRequest(ctx, q, p, id)
 	if err != nil {
 		return RequestView{}, err
@@ -541,7 +541,7 @@ func (s *Service) ListRequests(ctx context.Context, p Principal, scope RequestSc
 	if state != "" {
 		params.State = &state
 	}
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	rows, err := q.ListRequests(ctx, params)
 	if err != nil {
 		return nil, "", err
@@ -651,7 +651,7 @@ type AuditView struct {
 
 // RequestAudit returns a request's audit trail, oldest first.
 func (s *Service) RequestAudit(ctx context.Context, p Principal, id uuid.UUID, page Page) ([]AuditView, string, error) {
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	if _, err := s.visibleRequest(ctx, q, p, id); err != nil {
 		return nil, "", err
 	}
@@ -693,7 +693,7 @@ func (s *Service) RequestAudit(ctx context.Context, p Principal, id uuid.UUID, p
 
 // PrepareWithdraw checks the caller could withdraw the request now, without doing it.
 func (s *Service) PrepareWithdraw(ctx context.Context, p Principal, id uuid.UUID) (RequestView, error) {
-	q := s.store.Q()
+	q := s.store.Q(ctx)
 	r, err := s.visibleRequest(ctx, q, p, id)
 	if err != nil {
 		return RequestView{}, err
