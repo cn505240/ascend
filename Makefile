@@ -1,11 +1,15 @@
 export DATABASE_URL ?= postgres://app:app@localhost:5433/ascend?sslmode=disable
 
 .DEFAULT_GOAL := help
-.PHONY: help db-up db-down migrate run test psql
+.PHONY: help generate db-up db-down migrate seed run demo test test-unit vet check psql
 
 ## help: list the make targets
 help:
 	@grep -E '^## [a-z0-9-]+:' $(MAKEFILE_LIST) | sed -E 's/^## ([a-z0-9-]+): /\1\t/' | awk -F'\t' '{ printf "  %-10s %s\n", $$1, $$2 }'
+
+## generate: regenerate sqlc and oapi-codegen output
+generate:
+	go generate ./...
 
 ## db-up: start Postgres and wait until it is healthy
 db-up:
@@ -19,13 +23,31 @@ db-down:
 migrate:
 	go run ./cmd/migrate
 
+## seed: load the demo directory and templates
+seed:
+	go run ./cmd/seed
+
 ## run: start the API on :8080
 run:
 	go run ./cmd/api
 
-## test: run all tests
+## demo: start Postgres, migrate, seed and run the API
+demo: db-up migrate seed run
+
+## test: run all tests (Postgres tests need Docker)
 test:
 	go test ./...
+
+## test-unit: run tests that need no Docker
+test-unit:
+	go test -short ./...
+
+## vet: run go vet
+vet:
+	go vet ./...
+
+## check: vet and run all tests
+check: vet test
 
 ## psql: open a psql shell on the dev database
 psql:
