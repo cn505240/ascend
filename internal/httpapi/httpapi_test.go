@@ -15,8 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/cn505240/ascend/internal/agent"
 	"github.com/cn505240/ascend/internal/app"
 	"github.com/cn505240/ascend/internal/httpapi"
+	"github.com/cn505240/ascend/internal/llm"
 	"github.com/cn505240/ascend/internal/platform/auth"
 	"github.com/cn505240/ascend/internal/seed"
 	"github.com/cn505240/ascend/internal/store"
@@ -31,13 +33,23 @@ type api struct {
 
 func newAPI(t *testing.T) *api {
 	t.Helper()
+	return newAPIWithModel(t, nil)
+}
+
+// newAPIWithModel serves the agent too when model is non-nil.
+func newAPIWithModel(t *testing.T, model llm.Model) *api {
+	t.Helper()
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	st := store.New(pgtest.New(t))
 	require.NoError(t, seed.Directory(t.Context(), st.Q()))
 	svc := app.New(st)
 	require.NoError(t, seed.Templates(t.Context(), svc))
-	server := httpapi.New(httpapi.Config{Service: svc, Tokens: auth.NewTokens("test-secret", time.Hour),
-		Ready: func(ctx context.Context) error { return st.Pool().Ping(ctx) }, DevMode: true})
+	cfg := httpapi.Config{Service: svc, Tokens: auth.NewTokens("test-secret", time.Hour),
+		Ready: func(ctx context.Context) error { return st.Pool().Ping(ctx) }, DevMode: true}
+	if model != nil {
+		cfg.Agent = agent.New(svc, st, model, agent.Config{}).WithoutBackoff()
+	}
+	server := httpapi.New(cfg)
 	srv := httptest.NewServer(server.Handler())
 	t.Cleanup(srv.Close)
 	return &api{t: t, srv: srv, tokens: map[uuid.UUID]string{}}

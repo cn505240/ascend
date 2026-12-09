@@ -384,6 +384,61 @@ paths:
               schema: { $ref: '#/components/schemas/DelegationView' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /agent/chat:
+    post:
+      tags: [agent]
+      operationId: agentChat
+      summary: Talk to the assistant, or confirm the action it proposed
+      description: |
+        Send `message` to start or continue a conversation (omit `conversation_id` to start one).
+        The assistant acts through the same services as this API, as you. It never executes a
+        write itself: it returns a `pending_action` with a preview, and only a follow-up call with
+        `conversation_id` and `confirm_action_id` executes it. Confirming twice returns the first
+        result; actions expire after 15 minutes and a new message cancels an unconfirmed one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatRequest' }
+      responses:
+        '200':
+          description: The assistant's reply
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /agent/conversations/{conversationId}:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [agent]
+      operationId: getConversation
+      summary: One of my conversations, as readable messages
+      responses:
+        '200':
+          description: The conversation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConversationView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /agent/conversations/{conversationId}/trace:
+    parameters:
+      - $ref: '#/components/parameters/ConversationId'
+    get:
+      tags: [agent]
+      operationId: getConversationTrace
+      summary: What the assistant did, turn by turn
+      description: Every model call (with its reasoning summary, tokens, stop reason and attempt) and tool call (with input, output and errors), grouped by user message.
+      responses:
+        '200':
+          description: The trace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TraceList' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /healthz:
     get:
       tags: [ops]
@@ -432,6 +487,11 @@ components:
       schema: { type: string, format: uuid }
     TaskId:
       name: taskId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ConversationId:
+      name: conversationId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -875,3 +935,101 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/DelegationView' } }
         next_cursor: { type: string, nullable: true }
+
+    ChatRequest:
+      x-go-type: agent.ChatInput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/agent }
+      type: object
+      description: Exactly one of message or confirm_action_id.
+      properties:
+        conversation_id: { type: string, format: uuid }
+        message: { type: string, example: I need approval for a $5,000 laptop purchase. }
+        confirm_action_id: { type: string, format: uuid }
+    PendingAction:
+      type: object
+      required: [id, tool, summary, preview, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        tool: { type: string, example: submit_request }
+        summary: { type: string }
+        preview: { type: object, additionalProperties: true }
+        expires_at: { type: string, format: date-time }
+    ChatResponse:
+      x-go-type: agent.ChatOutput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/agent }
+      type: object
+      required: [conversation_id, reply, pending_action, tool_calls]
+      properties:
+        conversation_id: { type: string, format: uuid }
+        reply: { type: string }
+        pending_action:
+          allOf: [{ $ref: '#/components/schemas/PendingAction' }]
+          nullable: true
+        tool_calls:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: { type: string }
+              status: { type: string, enum: [ok, error, awaiting_confirmation] }
+    ConversationView:
+      x-go-type: agent.ConversationView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/agent }
+      type: object
+      required: [id, created_at, updated_at, messages, pending_action]
+      properties:
+        id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        messages:
+          type: array
+          items:
+            type: object
+            required: [role, created_at]
+            properties:
+              role: { type: string, enum: [user, assistant] }
+              text: { type: string }
+              tool_calls: { type: array, items: { type: string } }
+              created_at: { type: string, format: date-time }
+        pending_action:
+          allOf: [{ $ref: '#/components/schemas/PendingAction' }]
+          nullable: true
+    TraceTurn:
+      x-go-type: agent.TraceTurn
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/agent }
+      type: object
+      required: [turn_id, trace_id, user_message, started_at, steps, model_calls, tool_calls, failures, retries]
+      properties:
+        turn_id: { type: string, format: uuid }
+        trace_id: { type: string }
+        user_message: { type: string }
+        started_at: { type: string, format: date-time }
+        model_calls: { type: integer }
+        tool_calls: { type: integer }
+        failures: { type: integer }
+        retries: { type: integer }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [kind, name, attempt, duration_ms, at]
+            properties:
+              kind: { type: string, enum: [llm_call, tool_call] }
+              name: { type: string }
+              attempt: { type: integer }
+              duration_ms: { type: integer }
+              input: {}
+              output: {}
+              error: { type: string }
+              stop_reason: { type: string }
+              reasoning: { type: string, description: Summarised model reasoning }
+              input_tokens: { type: integer }
+              output_tokens: { type: integer }
+              cache_read_tokens: { type: integer }
+              at: { type: string, format: date-time }
+    TraceList:
+      type: object
+      required: [turns]
+      properties:
+        turns: { type: array, items: { $ref: '#/components/schemas/TraceTurn' } }

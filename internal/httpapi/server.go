@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/cn505240/ascend/api"
+	"github.com/cn505240/ascend/internal/agent"
 	"github.com/cn505240/ascend/internal/app"
 	"github.com/cn505240/ascend/internal/platform/auth"
 )
@@ -15,7 +16,7 @@ type Server struct {
 	tokens  *auth.Tokens
 	ready   func(context.Context) error
 	devMode bool
-	extra   func(*http.ServeMux)
+	agent   *agent.Agent
 }
 
 // Config wires a Server.
@@ -26,13 +27,13 @@ type Config struct {
 	Ready func(context.Context) error
 	// DevMode enables POST /dev/token.
 	DevMode bool
-	// Mount registers extra routes, e.g. the agent endpoints, behind the same middleware.
-	Mount func(*http.ServeMux)
+	// Agent serves /agent/*; nil when no model is configured, and those routes return 503.
+	Agent *agent.Agent
 }
 
 // New returns a Server.
 func New(cfg Config) *Server {
-	return &Server{svc: cfg.Service, tokens: cfg.Tokens, ready: cfg.Ready, devMode: cfg.DevMode, extra: cfg.Mount}
+	return &Server{svc: cfg.Service, tokens: cfg.Tokens, ready: cfg.Ready, devMode: cfg.DevMode, agent: cfg.Agent}
 }
 
 var _ StrictServerInterface = (*Server)(nil)
@@ -56,9 +57,6 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(docsPage))
 	})
-	if s.extra != nil {
-		s.extra(mux)
-	}
 	return observe(s.authenticate(mux))
 }
 
