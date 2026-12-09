@@ -1,0 +1,877 @@
+openapi: 3.0.3
+info:
+  title: Ascend approval workflow API
+  version: 1.0.0
+  description: |
+    A generic approval workflow engine with an agentic assistant.
+
+    **Authentication.** Every endpoint except health checks, docs and `POST /dev/token` needs a
+    Bearer JWT. In development, mint one for a seeded user with `POST /dev/token`.
+
+    **Errors** are RFC 9457 `application/problem+json` documents with a stable `type` code.
+
+    **Pagination.** List endpoints take `limit` (default 25, max 100) and an opaque `cursor`, and
+    return `{items, next_cursor}`; `next_cursor` is null on the last page.
+
+    **Money** fields are integer minor units (cents) in the workflow's currency.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearerAuth: []
+tags:
+  - name: dev
+  - name: directory
+  - name: workflows
+    description: Workflow administration
+  - name: requests
+    description: Request submission and tracking
+  - name: tasks
+    description: The approval inbox and decisions
+  - name: delegations
+  - name: agent
+    description: The natural-language assistant
+  - name: ops
+
+paths:
+  /dev/token:
+    post:
+      tags: [dev]
+      operationId: issueDevToken
+      summary: Mint a token for a seeded user (development only)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenRequest' }
+      responses:
+        '200':
+          description: A bearer token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /me:
+    get:
+      tags: [directory]
+      operationId: getMe
+      summary: The calling user
+      responses:
+        '200':
+          description: The caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /users:
+    get:
+      tags: [directory]
+      operationId: findUsers
+      summary: Find active users by name or email
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Matching users
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserList' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /groups:
+    get:
+      tags: [directory]
+      operationId: findGroups
+      summary: Find groups by name, with their members
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Matching groups
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GroupList' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /workflow-templates:
+    get:
+      tags: [workflows]
+      operationId: listTemplates
+      summary: List workflow templates, newest first
+      parameters:
+        - { name: include_inactive, in: query, schema: { type: boolean, default: false } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of templates
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [workflows]
+      operationId: createTemplate
+      summary: Create a template and its first version (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TemplateInput' }
+      responses:
+        '201':
+          description: The new template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /workflow-templates/{templateId}:
+    parameters:
+      - $ref: '#/components/parameters/TemplateId'
+    get:
+      tags: [workflows]
+      operationId: getTemplate
+      summary: A template with its current version and version history
+      responses:
+        '200':
+          description: The template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /workflow-templates/{templateId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/TemplateId'
+    post:
+      tags: [workflows]
+      operationId: createTemplateVersion
+      summary: Add a version; it becomes current at once (admin)
+      description: Requests already in flight stay on the version they started with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TemplateDef' }
+      responses:
+        '201':
+          description: The template with its new current version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /workflow-templates/{templateId}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    get:
+      tags: [workflows]
+      operationId: getTemplateVersion
+      summary: One version of a template
+      responses:
+        '200':
+          description: The version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /workflow-templates/{templateId}/deactivate:
+    parameters:
+      - $ref: '#/components/parameters/TemplateId'
+    post:
+      tags: [workflows]
+      operationId: deactivateTemplate
+      summary: Stop accepting new requests; in-flight requests continue (admin)
+      responses:
+        '200':
+          description: The template
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: List my requests, or every request (admin)
+      parameters:
+        - { name: scope, in: query, schema: { type: string, enum: [mine, all], default: mine } }
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/RequestState' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of requests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [requests]
+      operationId: submitRequest
+      summary: Submit a request for approval
+      description: |
+        Validates the fields against the workflow, plans the route (stage conditions are
+        evaluated once, here) and activates the first stage. Returns 422 `unroutable_request` if
+        some step could never be approved, e.g. its only approver is the requester.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitInput' }
+      responses:
+        '201':
+          description: The new request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /requests/{requestId}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: A request with its route, tasks and decisions
+      responses:
+        '200':
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /requests/{requestId}/audit:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: getRequestAudit
+      summary: A request's audit trail, oldest first
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of audit events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditList' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /requests/{requestId}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    post:
+      tags: [requests]
+      operationId: withdrawRequest
+      summary: Withdraw a pending request (requester only)
+      responses:
+        '200':
+          description: The withdrawn request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tasks:
+    get:
+      tags: [tasks]
+      operationId: listTasks
+      summary: My approval inbox
+      description: Open tasks I can act on now, my own and those delegated to me.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of tasks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskList' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tasks/{taskId}:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    get:
+      tags: [tasks]
+      operationId: getTask
+      summary: One task
+      responses:
+        '200':
+          description: The task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaskView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tasks/{taskId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/TaskId'
+    post:
+      tags: [tasks]
+      operationId: decideTask
+      summary: Approve, reject or request changes
+      description: |
+        Decisions are final. Any rejection rejects the whole request; a change request closes it
+        and returns it to the requester. A comment is required for both.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecideInput' }
+      responses:
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /delegations:
+    get:
+      tags: [delegations]
+      operationId: listDelegations
+      summary: Delegations I gave (default) or received
+      parameters:
+        - { name: role, in: query, schema: { type: string, enum: [delegator, delegate], default: delegator } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of delegations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [delegations]
+      operationId: createDelegation
+      summary: Temporarily delegate my approval authority
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DelegationInput' }
+      responses:
+        '201':
+          description: The delegation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /delegations/{delegationId}/revoke:
+    parameters:
+      - { name: delegationId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [delegations]
+      operationId: revokeDelegation
+      summary: End one of my delegations now
+      responses:
+        '200':
+          description: The revoked delegation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DelegationView' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /healthz:
+    get:
+      tags: [ops]
+      operationId: healthz
+      summary: Liveness
+      security: []
+      responses:
+        '200': { description: The process is up }
+
+  /readyz:
+    get:
+      tags: [ops]
+      operationId: readyz
+      summary: Readiness (database reachable)
+      security: []
+      responses:
+        '200': { description: Ready }
+        '503': { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque cursor from a previous page's next_cursor.
+      schema: { type: string }
+    TemplateId:
+      name: templateId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Problem:
+      description: An RFC 9457 problem
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          description: |
+            Stable error code: validation_failed, unauthenticated, forbidden, not_found,
+            task_not_open, already_decided_in_stage, self_approval_forbidden, unroutable_request,
+            invalid_state_transition, template_inactive, action_not_pending, action_expired,
+            rate_limited, upstream_unavailable, internal.
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+        unroutable:
+          type: array
+          items: { $ref: '#/components/schemas/UnroutableStep' }
+    FieldError:
+      x-go-type: domain.FieldError
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/domain }
+      type: object
+      required: [path, code, message]
+      properties:
+        path: { type: string, example: 'stages[1].steps[0].approver.id' }
+        code: { type: string, example: not_found }
+        message: { type: string }
+    UnroutableStep:
+      x-go-type: domain.UnroutableStep
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/domain }
+      type: object
+      required: [stage, step, reason]
+      properties:
+        stage: { type: string }
+        step: { type: string }
+        reason: { type: string }
+
+    TokenRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id: { type: string, format: uuid }
+    TokenResponse:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    UserRef:
+      x-go-type: app.UserRef
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    UserView:
+      x-go-type: app.UserView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, email, name, role, active, groups]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { type: string, enum: [admin, member] }
+        active: { type: boolean }
+        groups: { type: array, items: { type: string } }
+    UserList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/UserView' } }
+    GroupView:
+      x-go-type: app.GroupView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, name, description, members]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        members: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+    GroupList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/GroupView' } }
+
+    FieldDecl:
+      type: object
+      required: [name, label, type, required]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }
+        label: { type: string }
+        type: { type: string, enum: [string, number, money, enum, boolean] }
+        required: { type: boolean }
+        description: { type: string }
+        options: { type: array, items: { type: string }, description: Allowed values for enum fields }
+    Condition:
+      type: object
+      description: |
+        A JSON expression tree with exactly one form: `{"all": [...]}`, `{"any": [...]}`,
+        `{"not": {...}}`, or a comparison `{"field", "op", "value"}`. Ops: eq, ne, gt, gte, lt,
+        lte (number and money only), in (value is a list). Money values are minor units.
+      example: { all: [ { field: amount, op: gt, value: 1000000 }, { field: category, op: in, value: [hardware, software] } ] }
+      properties:
+        all: { type: array, items: { $ref: '#/components/schemas/Condition' } }
+        any: { type: array, items: { $ref: '#/components/schemas/Condition' } }
+        not: { $ref: '#/components/schemas/Condition' }
+        field: { type: string }
+        op: { type: string, enum: [eq, ne, gt, gte, lt, lte, in] }
+        value: {}
+    Approver:
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, enum: [user, group] }
+        id: { type: string, format: uuid }
+    Escalation:
+      type: object
+      description: Stored and validated; marks tasks overdue after the interval. Nothing escalates automatically yet.
+      required: [after_minutes, to]
+      properties:
+        after_minutes: { type: integer, minimum: 1 }
+        to: { $ref: '#/components/schemas/Approver' }
+    StepDef:
+      type: object
+      required: [name, approver, rule]
+      properties:
+        name: { type: string }
+        approver: { $ref: '#/components/schemas/Approver' }
+        rule:
+          type: string
+          enum: [any, count, all]
+          description: any = one approval; count = `count` approvals; all = every eligible member. User approvers use any.
+        count: { type: integer, minimum: 1 }
+        escalation: { $ref: '#/components/schemas/Escalation' }
+    StageDef:
+      type: object
+      required: [name, steps]
+      properties:
+        name: { type: string }
+        condition: { $ref: '#/components/schemas/Condition' }
+        steps:
+          type: array
+          description: Steps run in parallel; the stage completes when all are approved.
+          items: { $ref: '#/components/schemas/StepDef' }
+    TemplateDef:
+      x-go-type: domain.TemplateDef
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/domain }
+      type: object
+      required: [currency, fields, stages]
+      properties:
+        currency: { type: string, example: USD }
+        fields: { type: array, items: { $ref: '#/components/schemas/FieldDecl' } }
+        stages:
+          type: array
+          description: Stages run in order; a stage whose condition is false is skipped.
+          items: { $ref: '#/components/schemas/StageDef' }
+    TemplateInput:
+      x-go-type: app.TemplateInput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [key, name, definition]
+      properties:
+        key: { type: string, pattern: '^[a-z0-9][a-z0-9-]{1,62}$' }
+        name: { type: string }
+        description: { type: string, description: Used by the assistant to choose a workflow }
+        definition: { $ref: '#/components/schemas/TemplateDef' }
+    TemplateSummary:
+      x-go-type: app.TemplateSummary
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, key, name, description, active, current_version, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        active: { type: boolean }
+        current_version: { type: integer }
+        created_at: { type: string, format: date-time }
+    VersionSummary:
+      type: object
+      required: [version, created_at, current]
+      properties:
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+        current: { type: boolean }
+    VersionView:
+      x-go-type: app.VersionView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, version, current, created_at, created_by, definition, route]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        current: { type: boolean }
+        created_at: { type: string, format: date-time }
+        created_by: { $ref: '#/components/schemas/UserRef' }
+        definition: { $ref: '#/components/schemas/TemplateDef' }
+        route: { type: array, items: { type: string }, description: The stages in plain English }
+    TemplateView:
+      x-go-type: app.TemplateView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      allOf:
+        - $ref: '#/components/schemas/TemplateSummary'
+        - type: object
+          required: [current, versions]
+          properties:
+            current: { $ref: '#/components/schemas/VersionView' }
+            versions: { type: array, items: { $ref: '#/components/schemas/VersionSummary' } }
+    TemplateList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TemplateSummary' } }
+        next_cursor: { type: string, nullable: true }
+
+    RequestState:
+      type: string
+      enum: [pending, approved, rejected, changes_requested, withdrawn]
+    SubmitInput:
+      x-go-type: app.SubmitInput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [template_id, title, fields]
+      properties:
+        template_id: { type: string, format: uuid }
+        title: { type: string }
+        fields:
+          type: object
+          additionalProperties: true
+          description: Values for the workflow's declared fields. Money is minor units.
+          example: { amount: 500000, category: hardware, vendor: Apple, justification: Laptop died }
+        supersedes_request_id:
+          type: string
+          format: uuid
+          description: Resubmitting after changes were requested on one of your requests.
+    TemplateRef:
+      type: object
+      required: [id, key, name, version]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        version: { type: integer }
+    TaskRef:
+      type: object
+      required: [id, assignee, state]
+      properties:
+        id: { type: string, format: uuid }
+        assignee: { $ref: '#/components/schemas/UserRef' }
+        state: { type: string, enum: [open, approved, rejected, changes_requested, cancelled] }
+        cancel_reason: { type: string }
+    StepView:
+      type: object
+      required: [id, name, state, required_approvals, approvals, overdue, tasks]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        state: { type: string, enum: [pending, active, approved, rejected, changes_requested, cancelled] }
+        required_approvals: { type: integer }
+        approvals: { type: integer }
+        due_at: { type: string, format: date-time }
+        overdue: { type: boolean }
+        tasks: { type: array, items: { $ref: '#/components/schemas/TaskRef' } }
+    StageView:
+      type: object
+      required: [id, position, name, state, steps]
+      properties:
+        id: { type: string, format: uuid }
+        position: { type: integer }
+        name: { type: string }
+        state: { type: string, enum: [planned, skipped, active, approved, rejected, changes_requested, cancelled] }
+        skip_reason: { type: string }
+        activated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        steps: { type: array, items: { $ref: '#/components/schemas/StepView' } }
+    DecisionView:
+      type: object
+      required: [id, task_id, stage, step, actor, outcome, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        stage: { type: string }
+        step: { type: string }
+        actor: { $ref: '#/components/schemas/UserRef' }
+        on_behalf_of: { $ref: '#/components/schemas/UserRef' }
+        outcome: { type: string, enum: [approve, reject, request_changes] }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+    RequestView:
+      x-go-type: app.RequestView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, title, state, template, requester, fields, fields_text, created_at, updated_at, waiting_on, stages, decisions]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        state: { $ref: '#/components/schemas/RequestState' }
+        template: { $ref: '#/components/schemas/TemplateRef' }
+        requester: { $ref: '#/components/schemas/UserRef' }
+        fields: { type: object, additionalProperties: true }
+        fields_text: { type: array, items: { type: string } }
+        supersedes_request_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        current_stage: { type: string }
+        waiting_on: { type: array, items: { $ref: '#/components/schemas/UserRef' } }
+        stages: { type: array, items: { $ref: '#/components/schemas/StageView' } }
+        decisions: { type: array, items: { $ref: '#/components/schemas/DecisionView' } }
+    RequestSummary:
+      x-go-type: app.RequestSummary
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, title, state, template, requester, fields, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        state: { $ref: '#/components/schemas/RequestState' }
+        template: { $ref: '#/components/schemas/TemplateRef' }
+        requester: { $ref: '#/components/schemas/UserRef' }
+        fields: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    RequestList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RequestSummary' } }
+        next_cursor: { type: string, nullable: true }
+    AuditView:
+      x-go-type: app.AuditView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, occurred_at, source, action, entity_type, entity_id]
+      properties:
+        id: { type: integer, format: int64 }
+        occurred_at: { type: string, format: date-time }
+        actor: { $ref: '#/components/schemas/UserRef' }
+        on_behalf_of: { $ref: '#/components/schemas/UserRef' }
+        source: { type: string, enum: [api, agent] }
+        conversation_id: { type: string, format: uuid }
+        action: { type: string, example: task.decided }
+        entity_type: { type: string }
+        entity_id: { type: string, format: uuid }
+        before: { type: object, additionalProperties: true }
+        after: { type: object, additionalProperties: true }
+    AuditList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditView' } }
+        next_cursor: { type: string, nullable: true }
+
+    TaskRequest:
+      type: object
+      required: [id, title, workflow, requester, fields_text]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        workflow: { type: string }
+        requester: { $ref: '#/components/schemas/UserRef' }
+        fields_text: { type: array, items: { type: string } }
+    TaskView:
+      x-go-type: app.TaskView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, request, stage, step, state, assignee, acting_as, created_at, overdue]
+      properties:
+        id: { type: string, format: uuid }
+        request: { $ref: '#/components/schemas/TaskRequest' }
+        stage: { type: string }
+        step: { type: string }
+        state: { type: string }
+        assignee: { $ref: '#/components/schemas/UserRef' }
+        acting_as: { type: string, enum: [self, delegate] }
+        on_behalf_of: { $ref: '#/components/schemas/UserRef' }
+        created_at: { type: string, format: date-time }
+        due_at: { type: string, format: date-time }
+        overdue: { type: boolean }
+    TaskList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TaskView' } }
+        next_cursor: { type: string, nullable: true }
+    DecideInput:
+      x-go-type: app.DecideInput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [approve, reject, request_changes] }
+        comment: { type: string, description: Required to reject or request changes }
+
+    DelegationInput:
+      x-go-type: app.DelegationInput
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [delegate_id, ends_at]
+      properties:
+        delegate_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time, description: Defaults to now }
+        ends_at: { type: string, format: date-time }
+    DelegationView:
+      x-go-type: app.DelegationView
+      x-go-type-import: { path: github.com/cn505240/ascend/internal/app }
+      type: object
+      required: [id, delegator, delegate, starts_at, ends_at, active, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        delegator: { $ref: '#/components/schemas/UserRef' }
+        delegate: { $ref: '#/components/schemas/UserRef' }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        active: { type: boolean }
+        created_at: { type: string, format: date-time }
+    DelegationList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DelegationView' } }
+        next_cursor: { type: string, nullable: true }
