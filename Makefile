@@ -1,4 +1,5 @@
 export DATABASE_URL ?= postgres://app:app@localhost:5433/ascend?sslmode=disable
+export DEV_ENDPOINTS ?= true
 
 .DEFAULT_GOAL := help
 .PHONY: help generate db-up db-down migrate seed run demo test test-unit vet check psql

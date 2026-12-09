@@ -76,3 +76,12 @@ func Directory(ctx context.Context, q *db.Queries) error {
 	}
 	return nil
 }
+
+// Summary lists the seeded people with their IDs, for the seed command's output.
+func Summary() []string {
+	out := make([]string, 0, len(people))
+	for _, p := range people {
+		out = append(out, p.id.String()+"  "+p.name+" ("+p.role+")")
+	}
+	return out
+}
