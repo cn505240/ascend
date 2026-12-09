@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"sort"
 	"sync"
 	"testing"
 	"time"
@@ -56,4 +57,10 @@ func requireCode(t *testing.T, err error, code string) *app.Error {
 
 func dbAuditByEntity(entityType string, id uuid.UUID) db.ListAuditByEntityParams {
 	return db.ListAuditByEntityParams{EntityType: entityType, EntityID: id}
+}
+
+func sortedNames(refs []app.UserRef) []string {
+	out := names(refs)
+	sort.Strings(out)
+	return out
 }
