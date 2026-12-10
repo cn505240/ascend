@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -97,4 +98,21 @@ func TestClaudeClassifiesErrors(t *testing.T) {
 		assert.Equal(t, tc.status, ae.Status)
 		assert.Equal(t, tc.retryable, IsRetryable(err), "status %d", tc.status)
 	}
+}
+
+func TestClaudeConnectionErrorsAreRetryable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close() // nothing is listening any more
+	c := NewClaude(ClaudeConfig{APIKey: "k", Model: "m", Effort: "low", Options: []option.RequestOption{option.WithBaseURL(url)}})
+	_, err := c.Send(t.Context(), Request{System: "s", Messages: []Message{UserText("hi")}})
+	require.Error(t, err)
+	assert.True(t, IsRetryable(err))
+	assert.Contains(t, err.Error(), "model call failed")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = c.Send(ctx, Request{System: "s", Messages: []Message{UserText("hi")}})
+	assert.False(t, IsRetryable(err), "a cancelled call is not retried")
+	assert.ErrorIs(t, err, context.Canceled)
 }

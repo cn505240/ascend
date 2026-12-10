@@ -171,6 +171,9 @@ func TestConditionEvaluate(t *testing.T) {
 		{"any", `{"any":[{"field":"amount","op":"lt","value":1},{"field":"category","op":"eq","value":"hardware"}]}`, true},
 		{"not", `{"not":{"field":"urgent","op":"eq","value":true}}`, true},
 		{"missing optional field is false", `{"field":"quantity","op":"gt","value":0}`, false},
+		{"eq money against a number", `{"field":"amount","op":"eq","value":1200000}`, true},
+		{"ne money", `{"field":"amount","op":"ne","value":5}`, true},
+		{"eq string never equals a number", `{"field":"category","op":"ne","value":"software"}`, true},
 		{"missing optional field is false under not", `{"not":{"field":"quantity","op":"gt","value":0}}`, true},
 	}
 	for _, tt := range tests {
@@ -354,4 +357,22 @@ func TestStateTransitions(t *testing.T) {
 	assert.Error(t, domain.CanSupersede(domain.RequestRejected))
 	assert.True(t, domain.OutcomeApprove.Valid())
 	assert.False(t, domain.Outcome("maybe").Valid())
+}
+
+func TestErrorMessages(t *testing.T) {
+	_, err := domain.ValidateValues(purchaseFields, map[string]any{})
+	assert.EqualError(t, err, "validation failed: fields.amount: Amount is required; fields.category: Category is required")
+
+	f := newFixture()
+	_, err = domain.PlanRoute(f.purchase(), domain.Values{"amount": int64(6_000_000), "category": "hardware"}, f.leo, f.dir)
+	assert.ErrorContains(t, err, "request can't be routed: Finance and Legal / Legal")
+}
+
+func TestComparisonsAcrossNumericTypes(t *testing.T) {
+	cond := domain.Condition{Field: "quantity", Op: "gte", Value: 2}
+	for _, v := range []any{int(2), int64(2), int32(2), float32(2), 2.0, json.Number("2")} {
+		assert.True(t, cond.Evaluate(domain.Values{"quantity": v}), "%T", v)
+	}
+	assert.False(t, cond.Evaluate(domain.Values{"quantity": "2"}), "strings never compare as numbers")
+	assert.False(t, domain.Condition{Field: "category", Op: "eq", Value: 1}.Evaluate(domain.Values{"category": "1"}))
 }
