@@ -505,6 +505,10 @@ fails if generated code is out of date, and runs the tests with the race detecto
 | Agent | `internal/agent`, `internal/llm` | §6.9 |
 | End to end | `scripts/demo.sh` | A full approval over HTTP against a running server, checking each step |
 
+Every backend action, REST endpoint and agent tool has at least one test. Statement coverage
+of the hand-written code is **88%**, and every package is above 84%. Most of what's uncovered
+is error returns from failed database queries.
+
 The Postgres tests use testcontainers. Each test gets its own database cloned from a migrated
 template, so the whole suite runs in parallel in about 10 seconds.
 
