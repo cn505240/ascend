@@ -18,13 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/oapi-codegen/runtime"
-	openapi_types "github.com/oapi-codegen/runtime/types"
-
 	"github.com/cn505240/ascend/internal/agent"
 	"github.com/cn505240/ascend/internal/app"
 	"github.com/cn505240/ascend/internal/domain"
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/oapi-codegen/runtime"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 // Defines values for ApproverType.
