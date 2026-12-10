@@ -320,3 +320,55 @@ func TestConcurrentApprovalsCountOnce(t *testing.T) {
 	assert.Equal(t, "approved", final.State)
 	assert.Len(t, final.Decisions, 1)
 }
+
+func TestGetTask(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	req := e.submitLaptop(t, 500_000)
+	bobsTask := e.taskFor(t, req.ID, seed.Bob)
+
+	task, err := e.svc.GetTask(ctx, e.as(t, seed.Bob), bobsTask)
+	require.NoError(t, err)
+	assert.Equal(t, "self", task.ActingAs)
+	assert.Equal(t, "open", task.State)
+	assert.Equal(t, "Manager", task.Step)
+	assert.Equal(t, "Purchase Request", task.Request.Workflow)
+
+	_, err = e.svc.CreateDelegation(ctx, e.as(t, seed.Bob), app.DelegationInput{DelegateID: seed.Vera, EndsAt: e.clock.Now().Add(time.Hour)})
+	require.NoError(t, err)
+	task, err = e.svc.GetTask(ctx, e.as(t, seed.Vera), bobsTask)
+	require.NoError(t, err)
+	assert.Equal(t, "delegate", task.ActingAs)
+	assert.Equal(t, "Bob Martin", task.OnBehalfOf.Name)
+
+	// The requester can see the task on her own request; an outsider can't.
+	_, err = e.svc.GetTask(ctx, e.as(t, seed.Sarah), bobsTask)
+	require.NoError(t, err)
+	_, err = e.svc.GetTask(ctx, e.as(t, seed.Frank), bobsTask)
+	requireCode(t, err, app.CodeNotFound)
+	_, err = e.svc.GetTask(ctx, e.as(t, seed.Bob), uuid.New())
+	requireCode(t, err, app.CodeNotFound)
+}
+
+func TestInboxPaginates(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	tpl := e.withTemplates(t)
+	for range 3 {
+		e.clock.Advance(time.Second)
+		_, err := e.svc.SubmitRequest(ctx, e.as(t, seed.Sarah), laptop(tpl["purchase-request"], 500_000))
+		require.NoError(t, err)
+	}
+	first, next, err := e.svc.Inbox(ctx, e.as(t, seed.Bob), app.Page{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, first, 2)
+	require.NotEmpty(t, next)
+	rest, next, err := e.svc.Inbox(ctx, e.as(t, seed.Bob), app.Page{Limit: 2, Cursor: next})
+	require.NoError(t, err)
+	assert.Len(t, rest, 1)
+	assert.Empty(t, next)
+	assert.NotEqual(t, first[0].ID, rest[0].ID)
+	assert.True(t, first[0].CreatedAt.After(rest[0].CreatedAt) || first[0].CreatedAt.Equal(rest[0].CreatedAt), "newest first")
+}

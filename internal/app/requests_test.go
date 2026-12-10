@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -186,4 +187,97 @@ func TestSubmitAutoApprovesWhenEveryStageIsSkipped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "approved", req.State)
 	assert.NotNil(t, req.CompletedAt)
+}
+
+func TestListRequestsPaginatesAndFilters(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tpl := e.withTemplates(t)
+	ctx := t.Context()
+	sarah := e.as(t, seed.Sarah)
+	for range 5 {
+		e.clock.Advance(time.Second)
+		_, err := e.svc.SubmitRequest(ctx, sarah, laptop(tpl["purchase-request"], 500_000))
+		require.NoError(t, err)
+	}
+
+	seen := map[uuid.UUID]bool{}
+	page := app.Page{Limit: 2}
+	pages := 0
+	for {
+		items, next, err := e.svc.ListRequests(ctx, sarah, app.ScopeMine, "", page)
+		require.NoError(t, err)
+		pages++
+		for _, it := range items {
+			assert.False(t, seen[it.ID], "no request appears on two pages")
+			seen[it.ID] = true
+		}
+		if next == "" {
+			break
+		}
+		page.Cursor = next
+	}
+	assert.Len(t, seen, 5)
+	assert.Equal(t, 3, pages)
+
+	approved, _, err := e.svc.ListRequests(ctx, sarah, app.ScopeMine, "approved", app.Page{})
+	require.NoError(t, err)
+	assert.Empty(t, approved)
+
+	_, _, err = e.svc.ListRequests(ctx, sarah, "everyone", "", app.Page{})
+	requireCode(t, err, app.CodeValidation)
+}
+
+func TestPrepareWithdraw(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tpl := e.withTemplates(t)
+	ctx := t.Context()
+	req, err := e.svc.SubmitRequest(ctx, e.as(t, seed.Sarah), laptop(tpl["purchase-request"], 500_000))
+	require.NoError(t, err)
+
+	view, err := e.svc.PrepareWithdraw(ctx, e.as(t, seed.Sarah), req.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "pending", view.State, "a dry run changes nothing")
+
+	_, err = e.svc.PrepareWithdraw(ctx, e.as(t, seed.Bob), req.ID)
+	requireCode(t, err, app.CodeForbidden)
+	_, err = e.svc.PrepareWithdraw(ctx, e.as(t, seed.Frank), req.ID)
+	requireCode(t, err, app.CodeNotFound)
+
+	_, err = e.svc.WithdrawRequest(ctx, e.as(t, seed.Sarah), req.ID)
+	require.NoError(t, err)
+	_, err = e.svc.PrepareWithdraw(ctx, e.as(t, seed.Sarah), req.ID)
+	requireCode(t, err, app.CodeInvalidState)
+}
+
+func TestRequestAuditPaginates(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tpl := e.withTemplates(t)
+	ctx := t.Context()
+	req, err := e.svc.SubmitRequest(ctx, e.as(t, seed.Sarah), laptop(tpl["purchase-request"], 500_000))
+	require.NoError(t, err)
+
+	all, next, err := e.svc.RequestAudit(ctx, e.as(t, seed.Sarah), req.ID, app.Page{})
+	require.NoError(t, err)
+	require.Empty(t, next)
+
+	var paged []app.AuditView
+	page := app.Page{Limit: 2}
+	for {
+		items, next, err := e.svc.RequestAudit(ctx, e.as(t, seed.Sarah), req.ID, page)
+		require.NoError(t, err)
+		paged = append(paged, items...)
+		if next == "" {
+			break
+		}
+		page.Cursor = next
+	}
+	assert.Equal(t, all, paged, "pages concatenate to the full trail, in order")
+
+	_, _, err = e.svc.RequestAudit(ctx, e.as(t, seed.Sarah), req.ID, app.Page{Cursor: "%%%"})
+	requireCode(t, err, app.CodeValidation)
+	_, _, err = e.svc.RequestAudit(ctx, e.as(t, seed.Frank), req.ID, app.Page{})
+	requireCode(t, err, app.CodeNotFound)
 }
