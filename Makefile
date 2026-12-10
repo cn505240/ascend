@@ -1,3 +1,7 @@
+# Local secrets such as ANTHROPIC_API_KEY live in .env (gitignored).
+-include .env
+export ANTHROPIC_API_KEY
+
 export DATABASE_URL ?= postgres://app:app@localhost:5433/ascend?sslmode=disable
 export DEV_ENDPOINTS ?= true
 
