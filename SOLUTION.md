@@ -10,7 +10,7 @@ explains what was built and why, in the order the brief asks for it.
 |---|---|
 | Core capabilities 1–6 | [1. Core capabilities](#1-core-capabilities) |
 | Architecture decisions | [2. Architecture](#2-architecture) |
-| **Part 1**: SQL schema with relationships and indexes | [3.1 Schema](#31-schema) · [`migrations/00002_schema.sql`](migrations/00002_schema.sql) |
+| **Part 1**: SQL schema with relationships and indexes | [3.1 Schema](#31-schema) · [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) · [`migrations/00002_schema.sql`](migrations/00002_schema.sql) |
 | Part 1: explanation of design decisions | [3.2 Design decisions](#32-design-decisions) |
 | Part 1: dynamic routing, parallel approvals, group approvals, escalation rules | [3.3](#33-dynamic-routing) · [3.4](#34-parallel-approvals) · [3.5](#35-group-approvals) · [3.6](#36-escalation-rules) |
 | **Part 2**: workflow admin, submission, inbox/dashboard, decisions, delegation APIs | [5.1 Endpoints](#51-endpoints) |
@@ -83,7 +83,10 @@ directory, and development-issued JWTs. Each is designed for replacement (§10).
 ### 3.1 Schema
 
 The full DDL, with every constraint and index, is
-[`migrations/00002_schema.sql`](migrations/00002_schema.sql). In outline:
+[`migrations/00002_schema.sql`](migrations/00002_schema.sql). **[`docs/DATA_MODEL.md`](docs/DATA_MODEL.md)
+explains it in depth:** an entity-relationship diagram, the rows a request creates step by step,
+every table, the state machines, the rules the database enforces, and which index serves which
+query. In outline:
 
 ```
 users ─< group_members >─ groups

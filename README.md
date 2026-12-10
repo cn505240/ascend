@@ -10,7 +10,7 @@ plain English through an assistant that only acts after the user confirms.
 | The brief asks for | Where |
 |---|---|
 | Source code | `cmd/`, `internal/` ([layout](#layout)) |
-| Database schema and migrations | [`migrations/00002_schema.sql`](migrations/00002_schema.sql) |
+| Database schema and migrations | [`migrations/00002_schema.sql`](migrations/00002_schema.sql), explained in [`docs/DATA_MODEL.md`](docs/DATA_MODEL.md) |
 | Test suite | `*_test.go` throughout; run with `make test` ([Testing](#testing)) |
 | Setup instructions | [Setup](#setup), below |
 | Architecture, design decisions, AI usage, tradeoffs, production readiness, lessons learned | [`SOLUTION.md`](SOLUTION.md), with a table mapping every requirement to its section |
