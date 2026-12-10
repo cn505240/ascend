@@ -1,7 +1,8 @@
 # Implementation plan
 
-> **Status:** built. Every phase below is implemented and committed; the implementation notes in
-> SOLUTION.md §12 record where the build departed from this plan.
+> **Status:** built. Every phase below is implemented and committed. Where the build departed
+> from this plan (e.g. the confirmation rule changed after live testing), SOLUTION.md describes
+> what was actually built.
 
 **How** Ascend gets built. The behaviour this implements is specified in
 [`SOLUTION.md`](SOLUTION.md) (§ references below point there). The brief is in
@@ -73,7 +74,7 @@ interfaces implemented in `adapters/postgres`. `domain` imports nothing from the
 
 ## 4. Implementation techniques
 
-### 4.1 Transactions and locking (SOLUTION §4.4)
+### 4.1 Transactions and locking (SOLUTION §4)
 
 - `app` receives a `TxRunner` (`InTx(ctx, func(repos) error)`). Every mutating use case runs in
   one transaction.
@@ -86,7 +87,7 @@ interfaces implemented in `adapters/postgres`. `domain` imports nothing from the
 - Constraint violations are mapped to problem types: the unique key on `(request_stage_id,
   actor_id)` maps to `already_decided_in_stage`.
 
-### 4.2 Domain engine (SOLUTION §3, §4.2–4.4)
+### 4.2 Domain engine (SOLUTION §3–4)
 
 Everything here is pure functions over plain structs:
 
@@ -133,7 +134,7 @@ The domain sees the directory through a small read-only interface (`Members(grou
   Fetching one extra row tells us whether a `next_cursor` exists.
 - One helper encodes and decodes cursors and clamps the limit, and every list handler uses it.
 
-### 4.6 Agent loop (SOLUTION §8)
+### 4.6 Agent loop (SOLUTION §6)
 
 - The `agent.LLM` interface has one method, `Send(ctx, Request) (Response, error)`, implemented
   by the Anthropic adapter and by a scripted fake.
@@ -199,10 +200,10 @@ Each phase ends with `make test` green and a commit.
 | # | Phase | Work | Done when | Est. |
 |---|---|---|---|---|
 | 0 | **Friday: setup** | Wire sqlc and oapi-codegen into `make generate`; build the testcontainers harness (one container per package, migrate once, truncate between tests); create the package skeleton; write `cmd/seed`; run an Anthropic SDK smoke test and measure the latency of one tool-using turn at a couple of effort levels | `make generate` and `make test` work; one SDK call succeeds; effort chosen | 2h |
-| 1 | Schema | Migrations for all tables in SOLUTION §6, including CHECKs, partial indexes and the audit trigger; sqlc queries; seed data | `make migrate seed` loads the demo org | 1h |
+| 1 | Schema | Migrations for all tables in SOLUTION §3.1, including CHECKs, partial indexes and the audit trigger; sqlc queries; seed data | `make migrate seed` loads the demo org | 1h |
 | 2 | Domain engine | §4.2 functions with table-driven tests | Domain coverage high; every rule in SOLUTION §3–4 has a test | 1.75h |
 | 3 | App layer | Templates (create, new version, deactivate), submit, decide, withdraw, delegations, audit, directory lookups; integration tests | Race test and audit-in-same-tx test pass | 2h |
-| 4 | REST API | `openapi.yaml`, handlers, JWT middleware, permissions, problem+json, pagination, `/docs`; HTTP tests | All endpoints in SOLUTION §7 respond per spec | 2h |
+| 4 | REST API | `openapi.yaml`, handlers, JWT middleware, permissions, problem+json, pagination, `/docs`; HTTP tests | All endpoints in SOLUTION §5 respond per spec | 2h |
 | 5 | Agent | LLM adapter with recorded retries, loop, registry and 16 tools, pending actions and confirm, conversations, step log, trace endpoint, rate limit; scripted multi-turn tests | The agent test list in §6 passes | 3h |
 | 6 | Observability | slog fields; request ID and trace ID middleware | Logs carry IDs; the trace endpoint renders | 0.25h |
 | 7 | Demo | `demo.http`; run the four scenarios against the real model and save the transcripts; REPL if time allows | A clean run-through from `make demo` | 0.5h |
@@ -286,7 +287,7 @@ Swagger UI at `/docs` covers the REST side.
 - [ ] The testcontainers harness runs a migration and a trivial query in a test.
 - [ ] Anthropic API key works. One tool-calling turn is timed at two effort levels, and the
       effort is chosen.
-- [ ] Questions in `QUESTIONS.md` are trimmed to the ones that matter (SOLUTION §11 first).
+- [ ] Questions in `QUESTIONS.md` are trimmed to the ones that matter (the scope assumptions in SOLUTION §2 first).
 - [ ] Package skeleton and the `cmd/seed` stub exist.
 
 ## 10. Open items
