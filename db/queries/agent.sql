@@ -47,3 +47,8 @@ SELECT count(DISTINCT turn_id)::int FROM agent_steps WHERE user_id = $1 AND crea
 
 -- name: LockConversation :one
 SELECT * FROM agent_conversations WHERE id = $1 FOR UPDATE;
+
+-- name: CancelPendingAction :many
+UPDATE agent_pending_actions SET status = 'cancelled', resolved_at = $2
+WHERE id = $1 AND status = 'pending'
+RETURNING id;

@@ -552,7 +552,9 @@ caller's role can't use are not offered: template tools are admin-only.
 4. **The reply after confirmation comes from the result, without a model call.** The outcome is
    added to the conversation history so the model knows what happened on the next turn.
 5. **Typing "yes" never executes anything.** The model has no confirm tool and is told to point
-   the user to the confirm control. **Any new user message cancels** an open pending action.
+   the user to the confirm control. An open action **stays confirmable across messages** until it
+   expires or the assistant proposes another action, which replaces it. (Live testing showed why:
+   cancelling on every message made "use the confirm button" replies point at a dead button.)
 
 ### 8.6 Scenario behaviour
 

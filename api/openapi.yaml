@@ -394,7 +394,8 @@ paths:
         The assistant acts through the same services as this API, as you. It never executes a
         write itself: it returns a `pending_action` with a preview, and only a follow-up call with
         `conversation_id` and `confirm_action_id` executes it. Confirming twice returns the first
-        result; actions expire after 15 minutes and a new message cancels an unconfirmed one.
+        result. An unconfirmed action stays confirmable until it expires (15 minutes) or the assistant
+        proposes a new one, which replaces it.
       requestBody:
         required: true
         content:

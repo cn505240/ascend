@@ -44,6 +44,37 @@ func (q *Queries) CancelOpenPendingActions(ctx context.Context, arg CancelOpenPe
 	return items, nil
 }
 
+const cancelPendingAction = `-- name: CancelPendingAction :many
+UPDATE agent_pending_actions SET status = 'cancelled', resolved_at = $2
+WHERE id = $1 AND status = 'pending'
+RETURNING id
+`
+
+type CancelPendingActionParams struct {
+	ID         uuid.UUID  `json:"id"`
+	ResolvedAt *time.Time `json:"resolved_at"`
+}
+
+func (q *Queries) CancelPendingAction(ctx context.Context, arg CancelPendingActionParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, cancelPendingAction, arg.ID, arg.ResolvedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countTurnsSince = `-- name: CountTurnsSince :one
 SELECT count(DISTINCT turn_id)::int FROM agent_steps WHERE user_id = $1 AND created_at >= $2
 `

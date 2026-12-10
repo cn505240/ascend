@@ -167,10 +167,6 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 		for _, r := range rows {
 			history = append(history, llm.Message(r.Content))
 		}
-		// A new message moves the conversation on: any unconfirmed action is cancelled.
-		if err := a.cancelOpenActions(ctx, p, *convID, "superseded by a new message"); err != nil {
-			return ChatOutput{}, err
-		}
 	}
 
 	ts := &turnState{id: uuid.Must(uuid.NewV7()), conv: *convID, user: p, toolCalls: []ToolCallSummary{}}
@@ -183,9 +179,11 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 		err = a.persist(ctx, ts)
 	}
 	if err != nil {
-		// A failed turn leaves no messages behind, so any action it staged must go too.
-		if cerr := a.cancelOpenActions(context.WithoutCancel(ctx), p, *convID, "the turn that proposed it failed"); cerr != nil {
-			slog.ErrorContext(ctx, "cancelling actions of a failed turn", "err", cerr)
+		// A failed turn leaves no messages behind, so the action it staged (if any) must go too.
+		if ts.pending != nil {
+			if cerr := a.cancelAction(context.WithoutCancel(ctx), p, *convID, ts.pending.ID, "the turn that proposed it failed"); cerr != nil {
+				slog.ErrorContext(ctx, "cancelling the action of a failed turn", "err", cerr)
+			}
 		}
 		var ae *llm.APIError
 		if errors.As(err, &ae) || errors.Is(err, context.DeadlineExceeded) {
@@ -195,7 +193,29 @@ func (a *Agent) turn(ctx context.Context, p app.Principal, convID *uuid.UUID, te
 		}
 		return ChatOutput{}, err
 	}
-	return ChatOutput{ConversationID: *convID, Reply: reply, PendingAction: ts.pending, ToolCalls: ts.toolCalls}, nil
+	out := ChatOutput{ConversationID: *convID, Reply: reply, PendingAction: ts.pending, ToolCalls: ts.toolCalls}
+	if out.PendingAction == nil {
+		// An action proposed earlier is still confirmable; keep showing it.
+		if out.PendingAction, err = a.openAction(ctx, *convID); err != nil {
+			return ChatOutput{}, err
+		}
+	}
+	return out, nil
+}
+
+// openAction returns the conversation's unexpired, unconfirmed action, if any.
+func (a *Agent) openAction(ctx context.Context, convID uuid.UUID) (*PendingActionView, error) {
+	pa, err := a.st.Q(ctx).GetOpenPendingAction(ctx, convID)
+	if store.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !a.svc.Now().Before(pa.ExpiresAt) {
+		return nil, nil
+	}
+	return pendingView(pa), nil
 }
 
 func (a *Agent) persist(ctx context.Context, ts *turnState) error {
@@ -287,12 +307,12 @@ func (a *Agent) finishWith(ts *turnState, reply string) string {
 	return reply
 }
 
-// cancelOpenActions cancels the conversation's unconfirmed action, if any, and audits it.
-func (a *Agent) cancelOpenActions(ctx context.Context, p app.Principal, convID uuid.UUID, reason string) error {
+// cancelAction cancels one unconfirmed action, if it's still open, and audits it.
+func (a *Agent) cancelAction(ctx context.Context, p app.Principal, convID, actionID uuid.UUID, reason string) error {
 	ctx = app.WithAgentSource(ctx, convID)
 	return a.st.WithTx(ctx, func(ctx context.Context, q *db.Queries) error {
 		now := a.svc.Now()
-		cancelled, err := q.CancelOpenPendingActions(ctx, db.CancelOpenPendingActionsParams{ConversationID: convID, ResolvedAt: &now})
+		cancelled, err := q.CancelPendingAction(ctx, db.CancelPendingActionParams{ID: actionID, ResolvedAt: &now})
 		if err != nil {
 			return err
 		}
@@ -390,6 +410,18 @@ func (a *Agent) runTool(ctx context.Context, ts *turnState, tools map[string]too
 	action := PendingActionView{ID: uuid.Must(uuid.NewV7()), Tool: use.Name, Summary: summary, Preview: toJSON(preview),
 		ExpiresAt: now.Add(a.cfg.ActionTTL)}
 	err = a.st.WithTx(ctx, func(ctx context.Context, q *db.Queries) error {
+		// An open action from an earlier turn stays confirmable until now: proposing a new one
+		// replaces it.
+		superseded, err := q.CancelOpenPendingActions(ctx, db.CancelOpenPendingActionsParams{ConversationID: ts.conv, ResolvedAt: &now})
+		if err != nil {
+			return err
+		}
+		for _, id := range superseded {
+			if err := a.svc.RecordAgentEvent(ctx, ts.user, "agent_action.cancelled", id,
+				map[string]any{"reason": "superseded by a newer proposal"}); err != nil {
+				return err
+			}
+		}
 		if err := q.InsertPendingAction(ctx, db.InsertPendingActionParams{ID: action.ID, ConversationID: ts.conv,
 			UserID: ts.user.UserID, Tool: use.Name, Args: use.Input, ExpiresAt: action.ExpiresAt,
 			Preview:   toJSON(map[string]any{"summary": summary, "detail": preview}),

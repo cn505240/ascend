@@ -150,7 +150,7 @@ The domain sees the directory through a small read-only interface (`Members(grou
 - **Prompt caching:** the static system prompt and the tool list come first, with a cache
   breakpoint. The per-user context (name, role, today's date) comes after it.
 - **The turn:**
-  1. Load the history and cancel any open pending action.
+  1. Load the history. (An open pending action stays confirmable; proposing a new one replaces it.)
   2. Append the user message in memory.
   3. Loop: send, record the step, execute each `tool_use` in turn through the registry, record
      each step, and append all tool results as one message.
@@ -219,7 +219,7 @@ Saturday total: about 12h.
 | **Domain** (pure, table-driven) | Condition validation and evaluation, including missing optional fields and type/operator mismatches. Field validation, including money and enum values. Route planning: skipped stages, all stages skipped. Allocation: requester exclusion, overlap rule, `all` fixed at activation, unreachable quorum. Quorum and veto outcomes. State machine: legal and illegal transitions. Template validation errors with paths. |
 | **App + Postgres** (testcontainers) | Submit through to approval across stages with parallel steps. Veto cancels open tasks. Request changes, then a superseding request. Withdraw. Delegated decision records both identities. Delegation lapse and revoke. Self-approval blocked through delegation. One decision per stage via the constraint. **Race:** N goroutines approve a quorum-1 step, exactly one succeeds. Audit rows are written in the same transaction (a rollback leaves none). The append-only trigger rejects UPDATE and DELETE. Version pinning when a new version is created mid-flight. |
 | **HTTP** (`httptest`) | 401 without a token; 403 on permission failures; 404 for invisible requests; problem+json shape and codes; validation error paths; pagination cursors; the admin-only `scope=all`. |
-| **Agent** (scripted fake LLM, no network) | **Scenario 1 multi-turn**: missing info is asked for, then submit creates a pending action, confirm executes it, and the audit has `source=agent`. Scenario 2 includes delegated tasks. Scenario 3 asks the user to choose between two matching requests. Scenario 4: a validation error is fixed by the model, then confirmed. Confirmation can't be bypassed. Expired confirm and double confirm. A new message cancels a pending action. Tool error recovery. **Retry path** (529 then 200, both attempts recorded). Prompt-injection title produces no executed action. Rate limit returns 429. |
+| **Agent** (scripted fake LLM, no network) | **Scenario 1 multi-turn**: missing info is asked for, then submit creates a pending action, confirm executes it, and the audit has `source=agent`. Scenario 2 includes delegated tasks. Scenario 3 asks the user to choose between two matching requests. Scenario 4: a validation error is fixed by the model, then confirmed. Confirmation can't be bypassed. Expired confirm and double confirm. An open action survives later messages; a new proposal replaces it. Tool error recovery. **Retry path** (529 then 200, both attempts recorded). Prompt-injection title produces no executed action. Rate limit returns 429. |
 
 The scripted fake is a list of expected-request matchers and canned responses
 (`tool_use` blocks and text), so a test reads like a transcript.

@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/cn505240/ascend/internal/app"
-	"github.com/cn505240/ascend/internal/store"
 	"github.com/cn505240/ascend/internal/store/db"
 )
 
@@ -67,10 +66,7 @@ func (a *Agent) Conversation(ctx context.Context, p app.Principal, id uuid.UUID)
 		}
 		v.Messages = append(v.Messages, cm)
 	}
-	pa, err := q.GetOpenPendingAction(ctx, id)
-	if err == nil && a.svc.Now().Before(pa.ExpiresAt) {
-		v.PendingAction = pendingView(pa)
-	} else if err != nil && !store.IsNotFound(err) {
+	if v.PendingAction, err = a.openAction(ctx, id); err != nil {
 		return ConversationView{}, err
 	}
 	return v, nil

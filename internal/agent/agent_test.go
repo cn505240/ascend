@@ -291,22 +291,53 @@ func TestConfirmationCannotBeBypassed(t *testing.T) {
 	out := e.say(seed.Sarah, nil, "Submit a $5,000 Apple laptop, mine died")
 	staged := out.PendingAction
 
-	// Typing "yes" is just another message: the model has no way to confirm, and the new message
-	// cancels the staged action.
+	// Typing "yes" is just another message: the model has no way to confirm, so nothing is
+	// submitted, and the action stays confirmable so the confirm control keeps working.
 	e.script.Add(llmtest.Reply("Please use the confirm button.").Then(func(t testing.TB, req llm.Request) {
 		for _, name := range llmtest.ToolNames(req) {
 			assert.NotContains(t, name, "confirm")
 		}
 	}))
-	e.say(seed.Sarah, &out.ConversationID, "yes")
+	again := e.say(seed.Sarah, &out.ConversationID, "yes")
 	assert.Empty(t, e.myRequests(seed.Sarah))
+	require.NotNil(t, again.PendingAction, "the earlier proposal is still shown")
+	assert.Equal(t, staged.ID, again.PendingAction.ID)
 
-	_, err := e.agent.Chat(t.Context(), e.as(seed.Sarah), agent.ChatInput{ConversationID: &out.ConversationID, ConfirmActionID: &staged.ID})
-	requireCode(t, err, "action_not_pending")
-
-	// Someone else can't confirm it either.
-	_, err = e.agent.Chat(t.Context(), e.as(seed.Bob), agent.ChatInput{ConversationID: &out.ConversationID, ConfirmActionID: &staged.ID})
+	// Someone else can't confirm it.
+	_, err := e.agent.Chat(t.Context(), e.as(seed.Bob), agent.ChatInput{ConversationID: &out.ConversationID, ConfirmActionID: &staged.ID})
 	requireCode(t, err, app.CodeNotFound)
+
+	e.confirm(seed.Sarah, again)
+	assert.Len(t, e.myRequests(seed.Sarah), 1)
+}
+
+func TestANewProposalReplacesTheOpenOne(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, agent.Config{})
+	propose := func(conv *uuid.UUID, cents int) agent.ChatOutput {
+		e.script.Add(
+			llmtest.Call("submit_request", map[string]any{"template_id": e.templates["purchase-request"], "title": "Laptop", "fields": laptopFields(cents)}),
+			llmtest.Reply("Confirm?"),
+		)
+		return e.say(seed.Sarah, conv, "laptop")
+	}
+	first := propose(nil, 500000)
+	second := propose(&first.ConversationID, 400000)
+	assert.NotEqual(t, first.PendingAction.ID, second.PendingAction.ID)
+
+	_, err := e.agent.Chat(t.Context(), e.as(seed.Sarah), agent.ChatInput{ConversationID: &first.ConversationID, ConfirmActionID: &first.PendingAction.ID})
+	requireCode(t, err, "action_not_pending")
+	e.confirm(seed.Sarah, second)
+	mine := e.myRequests(seed.Sarah)
+	require.Len(t, mine, 1)
+	assert.JSONEq(t, `400000`, string(fieldOf(t, mine[0].Fields, "amount")))
+}
+
+func fieldOf(t *testing.T, fields json.RawMessage, name string) json.RawMessage {
+	t.Helper()
+	var m map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(fields, &m))
+	return m[name]
 }
 
 func TestConfirmIsIdempotentAndExpires(t *testing.T) {
