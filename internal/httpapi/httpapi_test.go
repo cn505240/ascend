@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -244,6 +245,14 @@ func TestTemplateAdminPermissions(t *testing.T) {
 	a.as(seed.Ada, http.MethodPost, "/workflow-templates/"+tv.ID+"/versions", body.Definition, http.StatusCreated, &tv)
 	assert.Equal(t, 2, tv.CurrentVersion)
 	a.as(seed.Sarah, http.MethodGet, "/workflow-templates/"+tv.ID+"/versions/1", nil, http.StatusOK, nil)
+	var got struct {
+		CurrentVersion int `json:"current_version"`
+		Versions       []struct{ Version int }
+	}
+	a.as(seed.Sarah, http.MethodGet, "/workflow-templates/"+tv.ID, nil, http.StatusOK, &got)
+	assert.Equal(t, 2, got.CurrentVersion)
+	assert.Len(t, got.Versions, 2)
+	a.as(seed.Sarah, http.MethodGet, "/workflow-templates/"+uuid.NewString(), nil, http.StatusNotFound, &p)
 	a.as(seed.Ada, http.MethodPost, "/workflow-templates/"+tv.ID+"/deactivate", nil, http.StatusOK, nil)
 
 	a.as(seed.Sarah, http.MethodGet, "/requests?scope=all", nil, http.StatusForbidden, &p)
@@ -274,4 +283,99 @@ func TestPaginationAndDelegations(t *testing.T) {
 	assert.True(t, d.Active)
 	a.as(seed.Frank, http.MethodPost, "/delegations/"+d.ID+"/revoke", nil, http.StatusOK, &d)
 	assert.False(t, d.Active)
+}
+
+func TestRemainingEndpointsOverHTTP(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	var p problem
+
+	var users struct{ Items []struct{ Name string } }
+	a.as(seed.Sarah, http.MethodGet, "/users?q=fiona", nil, http.StatusOK, &users)
+	require.Len(t, users.Items, 1)
+	assert.Equal(t, "Fiona Walsh", users.Items[0].Name)
+
+	var groups struct {
+		Items []struct {
+			Name    string
+			Members []struct{ Name string }
+		}
+	}
+	a.as(seed.Sarah, http.MethodGet, "/groups?q=finance", nil, http.StatusOK, &groups)
+	require.Len(t, groups.Items, 1)
+	assert.Len(t, groups.Items[0].Members, 3)
+
+	var req struct{ ID, State string }
+	a.as(seed.Sarah, http.MethodPost, "/requests", map[string]any{
+		"template_id": a.templateID("time-off"), "title": "Holiday",
+		"fields": map[string]any{"days": 2, "kind": "vacation", "dates": "1-2 May"},
+	}, http.StatusCreated, &req)
+
+	var mine struct {
+		Items      []struct{ ID string }
+		NextCursor *string `json:"next_cursor"`
+	}
+	a.as(seed.Sarah, http.MethodGet, "/requests?scope=mine&state=pending", nil, http.StatusOK, &mine)
+	require.Len(t, mine.Items, 1)
+	a.as(seed.Ada, http.MethodGet, "/requests?scope=all", nil, http.StatusOK, &mine)
+	assert.Len(t, mine.Items, 1)
+	a.as(seed.Sarah, http.MethodGet, "/requests/"+req.ID, nil, http.StatusOK, nil)
+
+	var inbox struct{ Items []struct{ ID string } }
+	a.as(seed.Bob, http.MethodGet, "/tasks", nil, http.StatusOK, &inbox)
+	require.Len(t, inbox.Items, 1)
+	var task struct {
+		ID       string
+		ActingAs string `json:"acting_as"`
+		Request  struct{ Title string }
+	}
+	a.as(seed.Bob, http.MethodGet, "/tasks/"+inbox.Items[0].ID, nil, http.StatusOK, &task)
+	assert.Equal(t, "self", task.ActingAs)
+	assert.Equal(t, "Holiday", task.Request.Title)
+	a.as(seed.Frank, http.MethodGet, "/tasks/"+inbox.Items[0].ID, nil, http.StatusNotFound, &p)
+
+	// Only the requester can withdraw; afterwards it can't be decided.
+	a.as(seed.Bob, http.MethodPost, "/requests/"+req.ID+"/withdraw", nil, http.StatusForbidden, &p)
+	a.as(seed.Sarah, http.MethodPost, "/requests/"+req.ID+"/withdraw", nil, http.StatusOK, &req)
+	assert.Equal(t, "withdrawn", req.State)
+	a.as(seed.Bob, http.MethodPost, "/tasks/"+inbox.Items[0].ID+"/decision", map[string]any{"outcome": "approve"}, http.StatusConflict, &p)
+
+	var delegations struct {
+		Items []struct{ Delegator struct{ Name string } }
+	}
+	a.as(seed.Frank, http.MethodPost, "/delegations", map[string]any{
+		"delegate_id": seed.Fiona, "ends_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+	}, http.StatusCreated, nil)
+	a.as(seed.Fiona, http.MethodGet, "/delegations?role=delegate", nil, http.StatusOK, &delegations)
+	require.Len(t, delegations.Items, 1)
+	assert.Equal(t, "Frank Osei", delegations.Items[0].Delegator.Name)
+	a.as(seed.Fiona, http.MethodGet, "/delegations?role=boss", nil, http.StatusUnprocessableEntity, &p)
+
+	a.do("", http.MethodGet, "/openapi.yaml", nil, http.StatusOK, nil)
+}
+
+func TestMalformedBodiesAreBadRequests(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, a.srv.URL+"/requests", strings.NewReader("{not json"))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+a.token(seed.Sarah))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, "application/problem+json", resp.Header.Get("Content-Type"))
+}
+
+func TestDevTokenDisabledOutsideDevMode(t *testing.T) {
+	t.Parallel()
+	st := store.New(pgtest.New(t))
+	require.NoError(t, seed.Directory(t.Context(), st.Q(t.Context())))
+	srv := httptest.NewServer(httpapi.New(httpapi.Config{Service: app.New(st), Tokens: auth.NewTokens("s", time.Hour)}).Handler())
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/dev/token", "application/json", strings.NewReader(`{"user_id":"`+seed.Sarah.String()+`"}`))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 }
